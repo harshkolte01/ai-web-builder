@@ -1,11 +1,20 @@
-import { Button } from "@/components/ui/button";
 
+import { useTRPC } from "@/trpc/client";
+import { dehydrate, HydrationBoundary, useQuery } from "@tanstack/react-query";
+import { getQueryClient, trpc } from "@/trpc/server";
+import { get } from "http";
+import { Client } from "./client";
+import { Suspense } from "react";
 
-const Page = () => {
+const Page = async () => {
+  const queryClient = getQueryClient();
+  void queryClient.prefetchQuery(trpc.createAI.queryOptions({ text: 'Hello world' }));
   return (
-    <div>
-      <Button>Click me</Button>
-    </div>
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <Suspense fallback={<div>Loading...</div>}>
+      <Client />
+      </Suspense>
+    </HydrationBoundary>
   );
 }
 

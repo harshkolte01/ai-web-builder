@@ -1,21 +1,33 @@
 import { z } from 'zod';
 import { baseProcedure, createTRPCRouter } from '../init';
-import { te } from 'date-fns/locale';
-import { inngest } from '@/inngest/client';
+import { helloWorldTask } from '@/trigger/example';
+
 export const appRouter = createTRPCRouter({
-    invoke: baseProcedure
-        .input(
-            z.object({
-                text: z.string(),
-            })
-        )
-        .mutation(async ({ input }) => {
-            await inngest.send({
-                name: 'test/hello.world',
-                data: { email: input.text },
-            })
-            return { ok: "success"}
-        }),
+  invoke: baseProcedure
+    .input(
+      z.object({
+        value: z.string().min(1, "Content cannot be empty"),
+      })
+    )
+    .mutation(async ({ input }) => {
+      try {
+        // In Trigger.dev v3, you trigger tasks directly
+        const handle = await helloWorldTask.trigger({
+          value: input.value,
+        });
+        
+        return { 
+          success: true,
+          message: "Summarization task started successfully",
+          taskId: handle.id,
+          status: "triggered"
+        };
+      } catch (error) {
+        console.error('Failed to trigger task:', error);
+        throw new Error('Failed to start summarization task');
+      }
+    }),
+    
   createAI: baseProcedure
     .input(
       z.object({
@@ -28,5 +40,5 @@ export const appRouter = createTRPCRouter({
       };
     }),
 });
-// export type definition of API
+
 export type AppRouter = typeof appRouter;

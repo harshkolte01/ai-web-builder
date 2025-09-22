@@ -58,3 +58,35 @@ export async function closeSandbox(sandbox: Sandbox): Promise<void> {
     throw new Error("Failed to close sandbox");
   }
 }
+
+/**
+ * Extract the last assistant text message content from AI response messages
+ * @param messages - Array of message objects with role and content
+ * @returns string - The last assistant message content or empty string
+ */
+export function lastAssistantTextMessageContent(messages: any[]): string {
+  if (!messages || messages.length === 0) {
+    return '';
+  }
+
+  // Find the last assistant message
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === 'assistant') {
+      // Handle different content formats
+      if (typeof message.content === 'string') {
+        return message.content;
+      } else if (Array.isArray(message.content)) {
+        // Join multiple content parts if it's an array
+        const textParts = message.content
+          .filter((part: any) => part.type === 'text' || typeof part === 'string')
+          .map((part: any) => typeof part === 'string' ? part : part.text || '')
+          .filter((text: string) => text.trim().length > 0);
+        
+        return textParts.join(' ');
+      }
+    }
+  }
+
+  return '';
+}

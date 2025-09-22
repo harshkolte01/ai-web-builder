@@ -1,30 +1,30 @@
 import { z } from 'zod';
 import { baseProcedure, createTRPCRouter } from '../init';
-import { helloWorldTask } from '@/trigger/example';
+import { codeAgentTask } from '@/trigger/function';
 
 export const appRouter = createTRPCRouter({
   invoke: baseProcedure
     .input(
       z.object({
-        value: z.string().min(1, "Content cannot be empty"),
+        request: z.string().min(1, "Request cannot be empty"),
       })
     )
     .mutation(async ({ input }) => {
       try {
         // In Trigger.dev v3, you trigger tasks directly
-        const handle = await helloWorldTask.trigger({
-          value: input.value,
+        const handle = await codeAgentTask.trigger({
+          request: input.request,
         });
         
-        return { 
+        return {
           success: true,
-          message: "Summarization task started successfully",
+          message: "Code agent task started successfully",
           taskId: handle.id,
           status: "triggered"
         };
       } catch (error) {
         console.error('Failed to trigger task:', error);
-        throw new Error('Failed to start summarization task');
+        throw new Error('Failed to start code agent task');
       }
     }),
     

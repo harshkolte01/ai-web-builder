@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Home, ChevronRight } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { MessagesContainer } from "@/modules/projects/ui/components/messages-container";
@@ -34,7 +35,7 @@ export const ProjectView = ({ projectId }: ProjectViewProps) => {
   return (
     <div className="h-screen w-full overflow-hidden flex flex-col">
       {/* Header with Back Button and Breadcrumb */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 shadow-sm">
+      <div className="flex-shrink-0 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 px-4 sm:px-6 py-3 sm:py-4 shadow-sm">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
             <Button
@@ -48,24 +49,25 @@ export const ProjectView = ({ projectId }: ProjectViewProps) => {
             </Button>
             
             {/* Breadcrumb */}
-            <div className="flex items-center gap-1 sm:gap-2 text-sm text-gray-600 min-w-0">
+            <div className="flex items-center gap-1 sm:gap-2 text-sm text-gray-600 dark:text-gray-300 min-w-0">
               <button
                 onClick={handleBackClick}
-                className="hover:text-gray-900 transition-colors hidden sm:inline"
+                className="hover:text-gray-900 dark:hover:text-gray-100 transition-colors hidden sm:inline"
               >
                 Projects
               </button>
               <ChevronRight className="h-4 w-4 hidden sm:inline" />
-              <span className="font-medium text-gray-900 truncate">
+              <span className="font-medium text-gray-900 dark:text-gray-100 truncate">
                 {project?.name || "Untitled Project"}
               </span>
             </div>
           </div>
           
           <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-            <div className="text-xs text-gray-500 font-mono bg-gray-100 px-2 py-1 rounded hidden sm:block">
+            <div className="text-xs text-gray-500 font-mono bg-gray-100 dark:bg-gray-800 dark:text-gray-400 px-2 py-1 rounded hidden sm:block">
               ID: {projectId.substring(0, 8)}...
             </div>
+            <ThemeSwitcher />
             <Button
               variant="outline"
               size="sm"

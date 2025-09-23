@@ -14,17 +14,30 @@ export const messageRouter = createTRPCRouter({
     create: baseProcedure
         .input(
             z.object({
-                value: z.string().min(1, {message: "Message is Required."}),
+                value: z.string()
+                    .min(1, {message: "Message is Required."})
+                    .max(10000, {message: "Message is too long. Maximum 10,000 characters allowed."}),
                 role: z.enum(["USER", "ASSISTANT"]).default("USER"),
                 type: z.enum(["RESULT", "ERROR"]).default("RESULT"),
+                projectId: z.string(),
             }),
         )
         .mutation(async ({ input }) => {
+            // Verify project exists
+            const project = await prisma.project.findUnique({
+                where: { id: input.projectId }
+            });
+
+            if (!project) {
+                throw new Error("Project not found");
+            }
+
             const createdMessage = await prisma.message.create({
                 data: {
                     content: input.value,
                     role: input.role as MessageRole,
                     type: input.type as MessageType,
+                    projectID: input.projectId,
                 },
             });
             

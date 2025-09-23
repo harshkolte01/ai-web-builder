@@ -592,14 +592,25 @@ export const codeAgentTask = task({
       // Handle error cases - create error message in database
       if (payload.messageId && isError) {
         try {
-          const errorMessage = await prisma.message.create({
-            data: {
-              content: "Something went wrong. Please try again.",
-              role: "ASSISTANT",
-              type: "ERROR",
-            },
+          // First, get the original message to find the project ID
+          const originalMessage = await prisma.message.findUnique({
+            where: { id: payload.messageId },
+            select: { projectID: true }
           });
-          logger.log("Error message saved to database", { messageId: payload.messageId, errorMessageId: errorMessage.id });
+
+          if (originalMessage) {
+            const errorMessage = await prisma.message.create({
+              data: {
+                content: "Something went wrong. Please try again.",
+                role: "ASSISTANT",
+                type: "ERROR",
+                projectID: originalMessage.projectID,
+              },
+            });
+            logger.log("Error message saved to database", { messageId: payload.messageId, errorMessageId: errorMessage.id });
+          } else {
+            logger.error("Original message not found, cannot create error message", { messageId: payload.messageId });
+          }
         } catch (dbError) {
           logger.error("Failed to save error message to database", { error: dbError, messageId: payload.messageId });
         }

@@ -619,18 +619,41 @@ export const codeAgentTask = task({
       // Save fragment to database only if result is valid and messageId is provided
       if (payload.messageId && !isError) {
         try {
-          await saveFragmentToDatabase({
-            messageId: payload.messageId,
-            sandboxUrl: sandboxUrl,
-            title: title,
-            files: networkResult.files,
-            agentState: networkResult.agentState // Include agent state in database save
+          // First, get the original message to find the project
+          const originalMessage = await prisma.message.findUnique({
+            where: { id: payload.messageId },
           });
-          logger.log("Fragment saved to database successfully", {
-            messageId: payload.messageId,
-            agentStateIncluded: !!networkResult.agentState,
-            filesInAgentState: networkResult.agentState ? Object.keys(networkResult.agentState.files).length : 0
-          });
+
+          if (originalMessage) {
+            // Create assistant response message
+            const assistantResponse = await prisma.message.create({
+              data: {
+                content: networkResult.response || networkResult.summary || "I've completed your request and generated the website components.",
+                role: "ASSISTANT",
+                type: "RESULT",
+                projectID: originalMessage.projectID,
+              },
+            });
+            logger.log("Assistant response saved to database", { 
+              messageId: payload.messageId, 
+              assistantMessageId: assistantResponse.id 
+            });
+
+            // Save fragment to the ASSISTANT message, not the user message
+            await saveFragmentToDatabase({
+              messageId: assistantResponse.id, // Link fragment to assistant message
+              sandboxUrl: sandboxUrl,
+              title: title,
+              files: networkResult.files,
+              agentState: networkResult.agentState // Include agent state in database save
+            });
+            logger.log("Fragment saved to database successfully", {
+              messageId: payload.messageId,
+              assistantMessageId: assistantResponse.id,
+              agentStateIncluded: !!networkResult.agentState,
+              filesInAgentState: networkResult.agentState ? Object.keys(networkResult.agentState.files).length : 0
+            });
+          }
         } catch (dbError) {
           logger.error("Failed to save fragment to database", { error: dbError, messageId: payload.messageId });
           // Don't fail the entire task if database save fails

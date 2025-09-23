@@ -5,12 +5,27 @@ import { MessageRole, MessageType } from "@/generated/prisma";
 import { tasks } from "@trigger.dev/sdk/v3";
 
 export const messageRouter = createTRPCRouter({
-    getMany: baseProcedure.query(async () => {
-        const messages = await prisma.message.findMany({
-            orderBy: { updatedAt: 'asc' },
-        });
-        return messages;
-    }),
+    getMany: baseProcedure
+        .input(
+            z.object({
+                projectId: z.string().min(1, "Project ID is required"),
+            })
+        )
+        .query(async ({ input }) => {
+            const messages = await prisma.message.findMany({
+                where: {
+                    projectID: input.projectId,
+                },
+                orderBy: { updatedAt: 'asc' },
+                include: {
+                    fragment: true,
+                },
+            });
+            return {
+                data: messages,
+                fragment: true,
+            };
+        }),
     create: baseProcedure
         .input(
             z.object({

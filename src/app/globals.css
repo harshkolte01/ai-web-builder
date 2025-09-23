@@ -119,4 +119,14 @@
   body {
     @apply bg-background text-foreground;
   }
+  
+  /* Prevent horizontal overflow */
+  html, body {
+    overflow-x: hidden;
+  }
+  
+  /* Ensure all containers respect boundaries */
+  .container, .max-w-full {
+    max-width: 100%;
+  }
 }

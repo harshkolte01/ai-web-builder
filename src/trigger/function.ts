@@ -1,7 +1,13 @@
 import { logger, task, wait } from "@trigger.dev/sdk/v3";
 import { Sandbox } from "@e2b/code-interpreter";
-import { getSandbox, getSandboxUrl, closeSandbox, lastAssistantTextMessageContent } from "@/trigger/utils";
+import { getSandbox, getSandboxUrl, closeSandbox, lastAssistantTextMessageContent, saveFragmentToDatabase } from "@/trigger/utils";
 import { PROMPT } from "@/prompt";
+import { prisma } from "@/lib/db";
+
+interface AgentState {
+  summary: string;
+  files: {[path: string]: string};
+}
 
 // Terminal tool definition for the code agent
 export const terminalTool = {
@@ -244,8 +250,13 @@ const network = async (
   maxIteration: number,
   router: (summary: string) => boolean,
   sandbox: Sandbox,
-  initialRequest: string
+  initialRequest: string,
+  initialState?: AgentState
 ) => {
+  let agentState: AgentState = initialState || {
+    summary: `Task: ${initialRequest}`,
+    files: {}
+  };
   let iteration = 0;
   let messages: any[] = [
     {
@@ -258,19 +269,31 @@ If you need to run any terminal commands, create/update files, or read existing 
   
   let lastResponse = '';
   let toolResults: any[] = [];
-  let allFiles: string[] = [];
+  let allFiles: Array<{path: string, content: string}> = [];
   let summary = '';
 
   while (iteration < maxIteration) {
     iteration++;
-    logger.log(`Network iteration ${iteration}/${maxIteration}`, { name });
+    logger.log(`Network iteration ${iteration}/${maxIteration}`, {
+      name,
+      agentStateFiles: Object.keys(agentState.files).length,
+      agentStateSummary: agentState.summary.substring(0, 100) + '...'
+    });
 
     try {
+      // Update system prompt with current agent state context
+      const systemPromptWithState = `${PROMPT}
+
+Current Agent State:
+- Summary: ${agentState.summary}
+- Files in state: ${Object.keys(agentState.files).length > 0 ? Object.keys(agentState.files).join(', ') : 'None'}
+- Current file contents tracked: ${Object.keys(agentState.files).length} files`;
+
       // Log the request for debugging
       const requestBody = {
         model: 'claude-sonnet-4-20250514',
         max_tokens: 60000,
-        system: PROMPT,
+        system: systemPromptWithState,
         messages: messages,
         tools: [
           {
@@ -367,8 +390,18 @@ If you need to run any terminal commands, create/update files, or read existing 
                 result: fileResult
               });
 
+              // Update agent state with new/modified files
+              Object.entries(content.input.files).forEach(([path, fileContent]) => {
+                agentState.files[path] = fileContent as string;
+                logger.log("Updated agent state with file", { path, contentLength: (fileContent as string).length });
+              });
+
               // Track all files created/updated
-              allFiles.push(...Object.keys(content.input.files));
+              const fileEntries = Object.entries(content.input.files).map(([path, fileContent]) => ({
+                    path,
+                    content: fileContent as string
+                  }));
+                  allFiles.push(...fileEntries);
 
               // Add proper tool result format
               toolResults.push({
@@ -386,6 +419,16 @@ If you need to run any terminal commands, create/update files, or read existing 
                 files: Object.keys(content.input.files),
                 result: readResult
               });
+
+              // Update agent state with read file contents
+              if (readResult.results) {
+                readResult.results.forEach((result: any) => {
+                  if (result.success && result.content) {
+                    agentState.files[result.path] = result.content;
+                    logger.log("Updated agent state with read file", { path: result.path, contentLength: result.content.length });
+                  }
+                });
+              }
 
               // Add proper tool result format
               toolResults.push({
@@ -408,8 +451,15 @@ If you need to run any terminal commands, create/update files, or read existing 
       
       toolResults.push(...currentToolResults);
       
-      // Create summary from last assistant message and task
-      summary = `Task: ${initialRequest}\nLast Response: ${lastResponse}`;
+      // Update agent state summary with current progress
+      agentState.summary = `Task: ${initialRequest}\nIteration: ${iteration}\nLast Response: ${lastResponse}\nFiles Tracked: ${Object.keys(agentState.files).length}`;
+      summary = agentState.summary;
+      
+      logger.log("Updated agent state", {
+        filesCount: Object.keys(agentState.files).length,
+        summaryLength: agentState.summary.length,
+        iteration
+      });
       
       // Check if we should break the cycle using router
       if (!hasToolCalls && router(summary)) {
@@ -429,12 +479,33 @@ If you need to run any terminal commands, create/update files, or read existing 
     }
   }
 
+  // Final agent state update
+  agentState.summary = `Task: ${initialRequest}\nCompleted in ${iteration} iterations\nFinal Response: ${lastResponse}\nFiles Created/Modified: ${Object.keys(agentState.files).length}`;
+  
+  logger.log("Final agent state", {
+    filesInState: Object.keys(agentState.files).length,
+    finalSummaryLength: agentState.summary.length,
+    totalIterations: iteration
+  });
+
   return {
     success: true,
     response: lastResponse,
     toolResults,
-    files: [...new Set(allFiles)], // Remove duplicates
-    summary,
+    files: allFiles.reduce((unique: Array<{path: string, content: string}>, file) => {
+      // Check if file with same path already exists
+      const existingIndex = unique.findIndex(f => f.path === file.path);
+      if (existingIndex >= 0) {
+        // Update existing file with latest content
+        unique[existingIndex] = file;
+      } else {
+        // Add new file
+        unique.push(file);
+      }
+      return unique;
+    }, []), // Remove duplicates and keep latest content
+    summary: agentState.summary,
+    agentState, // Include final agent state
     iterations: iteration
   };
 };
@@ -443,15 +514,15 @@ export const codeAgentTask = task({
   id: "code-agent",
   description: "Expert Coding agent",
   maxDuration: 300,
-  run: async (payload: { request: string }, { ctx }) => {
+  run: async (payload: { request: string; messageId?: string }, { ctx }) => {
     logger.log("Starting code agent task with network lifecycle", { payload, ctx });
 
     let sandbox: Sandbox | null = null;
 
     try {
       // Create sandbox with metho-nextjs-test template
-      logger.log("Creating sandbox with template ID: b4ril8mqx98ej3qisxh6");
-      sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+      logger.log("Creating sandbox: ");
+      sandbox = await getSandbox(process.env.SANDBOX_ID);
       
       const sandboxId = sandbox.sandboxId;
       logger.log("Sandbox created successfully", { sandboxId });
@@ -484,7 +555,8 @@ export const codeAgentTask = task({
         50, // maxIteration
         router,
         sandbox,
-        payload.request
+        payload.request,
+        undefined // initialState - could be passed from payload in future
       );
 
       await wait.for({ seconds: 2 });
@@ -494,12 +566,72 @@ export const codeAgentTask = task({
         ? payload.request.substring(0, 50).split('.')[0] + '...'
         : payload.request;
 
+      // Comprehensive validation check for result quality
+      const hasValidFiles = networkResult.files &&
+                           Object.keys(networkResult.files).length > 0 &&
+                           networkResult.files.some(file => file.content && file.content.trim().length > 0);
+      
+      const hasToolFailures = networkResult.toolResults &&
+                             networkResult.toolResults.some(tool => !tool.result?.success);
+      
+      const isError = !networkResult.success ||
+                     !hasValidFiles ||
+                     hasToolFailures ||
+                     !networkResult.response ||
+                     networkResult.response.trim().length === 0;
+
+      logger.log("Result validation", {
+        networkSuccess: networkResult.success,
+        hasValidFiles,
+        hasToolFailures,
+        hasResponse: !!networkResult.response,
+        isError,
+        fileCount: networkResult.files?.length || 0
+      });
+
+      // Handle error cases - create error message in database
+      if (payload.messageId && isError) {
+        try {
+          const errorMessage = await prisma.message.create({
+            data: {
+              content: "Something went wrong. Please try again.",
+              role: "ASSISTANT",
+              type: "ERROR",
+            },
+          });
+          logger.log("Error message saved to database", { messageId: payload.messageId, errorMessageId: errorMessage.id });
+        } catch (dbError) {
+          logger.error("Failed to save error message to database", { error: dbError, messageId: payload.messageId });
+        }
+      }
+
+      // Save fragment to database only if result is valid and messageId is provided
+      if (payload.messageId && !isError) {
+        try {
+          await saveFragmentToDatabase({
+            messageId: payload.messageId,
+            sandboxUrl: sandboxUrl,
+            title: title,
+            files: networkResult.files,
+            agentState: networkResult.agentState // Include agent state in database save
+          });
+          logger.log("Fragment saved to database successfully", {
+            messageId: payload.messageId,
+            agentStateIncluded: !!networkResult.agentState,
+            filesInAgentState: networkResult.agentState ? Object.keys(networkResult.agentState.files).length : 0
+          });
+        } catch (dbError) {
+          logger.error("Failed to save fragment to database", { error: dbError, messageId: payload.messageId });
+          // Don't fail the entire task if database save fails
+        }
+      }
+
       return {
-        success: networkResult.success,
-        message: "Code agent task completed with network lifecycle",
+        success: !isError,
+        message: isError ? "Code agent task completed with errors" : "Code agent task completed successfully",
         sandboxUrl: sandboxUrl,
         title: title,
-        files: networkResult.files,
+        files: isError ? [] : networkResult.files,
         summary: networkResult.summary,
         sandboxId: sandboxId,
         codeResponse: networkResult.response,
@@ -507,6 +639,13 @@ export const codeAgentTask = task({
         iterations: networkResult.iterations,
         originalRequest: payload.request,
         timestamp: new Date().toISOString(),
+        isError: isError,
+        validationDetails: {
+          networkSuccess: networkResult.success,
+          hasValidFiles,
+          hasToolFailures,
+          hasResponse: !!networkResult.response
+        }
       };
 
     } catch (error) {
@@ -548,11 +687,11 @@ export const terminalTask = task({
           logger.log("Connected to existing sandbox", { sandboxId: payload.sandboxId });
         } catch (error) {
           logger.log("Failed to connect, creating new sandbox", { error });
-          sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+          sandbox = await getSandbox(process.env.SANDBOX_ID);
         }
       } else {
         // Create new sandbox
-        sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+        sandbox = await getSandbox(process.env.SANDBOX_ID);
       }
 
       if (!sandbox) {
@@ -616,11 +755,11 @@ export const createOrUpdateFilesTask = task({
           logger.log("Connected to existing sandbox", { sandboxId: payload.sandboxId });
         } catch (error) {
           logger.log("Failed to connect, creating new sandbox", { error });
-          sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+          sandbox = await getSandbox(process.env.SANDBOX_ID);
         }
       } else {
         // Create new sandbox
-        sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+        sandbox = await getSandbox(process.env.SANDBOX_ID);
       }
 
       if (!sandbox) {
@@ -684,11 +823,11 @@ export const readFilesTask = task({
           logger.log("Connected to existing sandbox", { sandboxId: payload.sandboxId });
         } catch (error) {
           logger.log("Failed to connect, creating new sandbox", { error });
-          sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+          sandbox = await getSandbox(process.env.SANDBOX_ID);
         }
       } else {
         // Create new sandbox
-        sandbox = await getSandbox("b4ril8mqx98ej3qisxh6");
+        sandbox = await getSandbox(process.env.SANDBOX_ID);
       }
 
       if (!sandbox) {

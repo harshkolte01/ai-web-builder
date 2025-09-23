@@ -3,52 +3,62 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTRPC } from "@/trpc/client";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
 const Page = () => {
-  const [request, setRequest] = useState('');
+  const [value, setValue] = useState('');
   const trpc = useTRPC();
-  
-  const invoke = useMutation(trpc.invoke.mutationOptions({
+
+  const {data: messages} = useQuery(trpc.messages.getMany.queryOptions());
+  const createMessage = useMutation(trpc.messages.create.mutationOptions({
     onSuccess: (data) => {
-      toast.success(`Code agent task started! Task ID: ${data.taskId}`);
-      setRequest(''); // Clear input after successful submission
+      if ('taskHandle' in data && data.taskHandle) {
+        toast.success('Web creation started! Task ID: ' + data.taskHandle);
+      } else {
+        toast.success('Message created successfully!');
+      }
+      setValue(''); // Clear the input after successful submission
     },
     onError: (error) => {
-      toast.error(`Failed to start task: ${error.message}`);
+      toast.error(`Failed to create message: ${error.message}`);
     }
   }));
 
   const handleSubmit = () => {
-    if (!request.trim()) {
-      toast.error('Please enter a development request');
+    if (!value.trim()) {
+      toast.error('Please enter a message');
       return;
     }
-    invoke.mutate({ request: request.trim() });
+    createMessage.mutate({ 
+      value: value.trim(),
+      role: "USER",
+      type: "RESULT"
+    });
   };
 
   return (
     <div className="p-4 max-w-7xl mx-auto">
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">NextJS Code Agent</h1>
-        <p className="text-gray-600">Enter your NextJS development request below and get expert assistance</p>
+        <h1 className="text-2xl font-bold">AI Website Builder</h1>
+        <p className="text-gray-600">Create and manage your messages</p>
         
         <div className="space-y-2">
           <Input
-            value={request}
-            onChange={(e) => setRequest(e.target.value)}
-            placeholder="Enter your NextJS development request..."
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="Enter your message..."
             className="min-h-[100px]"
           />
           <Button
-            disabled={invoke.isPending || !request.trim()}
+            disabled={createMessage.isPending || !value.trim()}
             onClick={handleSubmit}
             className="w-full"
           >
-            {invoke.isPending ? 'Starting Code Agent...' : 'Get Code Help'}
+            {createMessage.isPending ? 'Starting Web Creation...' : 'Create Web'}
           </Button>
+          {JSON.stringify(messages, null, 2)}
         </div>
       </div>
     </div>

@@ -1,21 +1,27 @@
 import { Sandbox } from "@e2b/code-interpreter";
+import { prisma } from "@/lib/db";
 
 /**
  * Get or create a sandbox with the specified template
  * @param templateName - The name of the sandbox template
  * @returns Promise<Sandbox> - The sandbox instance
  */
-export async function getSandbox(templateId: string = "b4ril8mqx98ej3qisxh6"): Promise<Sandbox> {
+export async function getSandbox(templateId?: string): Promise<Sandbox> {
+  const actualTemplateId = templateId || process.env.SANDBOX_ID;
+  
+  if (!actualTemplateId) {
+    throw new Error("Template ID is required. Please provide it as parameter or set SANDBOX_ID environment variable.");
+  }
+  
   try {
-    // Create a new sandbox with the specified template ID
-    const sandbox = await Sandbox.create(templateId);
-    
+    const sandbox = await Sandbox.create(actualTemplateId);
     return sandbox;
   } catch (error) {
     console.error("Error creating sandbox:", error);
-    throw new Error(`Failed to create sandbox with template ID: ${templateId}`);
+    throw new Error(`Failed to create sandbox with template ID: ${actualTemplateId}`);
   }
 }
+
 
 /**
  * Get the sandbox URL for a specific port
@@ -89,4 +95,114 @@ export function lastAssistantTextMessageContent(messages: any[]): string {
   }
 
   return '';
+}
+
+/**
+ * Save fragment data to database with validation
+ * @param data - Fragment data to save
+ * @returns Promise<Fragment> - The created fragment
+ */
+export async function saveFragmentToDatabase(data: {
+  messageId: string;
+  sandboxUrl: string;
+  title: string;
+  files: Array<{path: string, content: string}>;
+  agentState?: {summary: string, files: {[path: string]: string}};
+}): Promise<any> {
+  try {
+    // Validate input data before saving
+    if (!data.messageId || !data.sandboxUrl || !data.title) {
+      throw new Error("Missing required fields: messageId, sandboxUrl, or title");
+    }
+
+    if (!data.files || !Array.isArray(data.files) || data.files.length === 0) {
+      throw new Error("No valid files provided for fragment");
+    }
+
+    // Validate that files have meaningful content
+    const validFiles = data.files.filter(file =>
+      file.path &&
+      file.content &&
+      file.content.trim().length > 0
+    );
+
+    if (validFiles.length === 0) {
+      throw new Error("No files with valid content found");
+    }
+
+    // Prepare fragment data with optional agent state
+    const fragmentData = {
+      messageID: data.messageId,
+      sandboxUrl: data.sandboxUrl,
+      title: data.title,
+      files: {
+        files: validFiles, // Only save files with valid content
+        ...(data.agentState && { agentState: data.agentState }) // Include agent state if provided
+      }
+    };
+
+    const fragment = await prisma.fragment.create({
+      data: fragmentData,
+    });
+
+    console.log("Fragment saved to database:", fragment.id, `with ${validFiles.length} valid files${data.agentState ? ' and agent state' : ''}`);
+    return fragment;
+  } catch (error) {
+    console.error("Error saving fragment to database:", error);
+    throw new Error(`Failed to save fragment to database: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
+}
+
+/**
+ * Get fragment by message ID
+ * @param messageId - The message ID to find fragment for
+ * @returns Promise<Fragment | null> - The fragment or null if not found
+ */
+export async function getFragmentByMessageId(messageId: string): Promise<any> {
+  try {
+    const fragment = await prisma.fragment.findUnique({
+      where: {
+        messageID: messageId,
+      },
+      include: {
+        message: true,
+      },
+    });
+
+    return fragment;
+  } catch (error) {
+    console.error("Error getting fragment from database:", error);
+    throw new Error(`Failed to get fragment from database: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
+}
+
+/**
+ * Update fragment data
+ * @param messageId - The message ID to update fragment for
+ * @param data - Updated fragment data
+ * @returns Promise<Fragment> - The updated fragment
+ */
+export async function updateFragment(messageId: string, data: {
+  sandboxUrl?: string;
+  title?: string;
+  files?: Array<{path: string, content: string}>;
+}): Promise<any> {
+  try {
+    const fragment = await prisma.fragment.update({
+      where: {
+        messageID: messageId,
+      },
+      data: {
+        ...(data.sandboxUrl && { sandboxUrl: data.sandboxUrl }),
+        ...(data.title && { title: data.title }),
+        ...(data.files && { files: data.files }),
+      },
+    });
+
+    console.log("Fragment updated in database:", fragment.id);
+    return fragment;
+  } catch (error) {
+    console.error("Error updating fragment in database:", error);
+    throw new Error(`Failed to update fragment in database: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
 }

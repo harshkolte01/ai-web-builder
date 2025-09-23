@@ -33,6 +33,26 @@ export const projectRouter = createTRPCRouter({
             return project;
         }),
 
+    getOne: baseProcedure
+        .input(
+            z.object({
+                id: z.string().min(1, "Project ID is required"),
+            })
+        )
+        .query(async ({ input }) => {
+            const existingProject = await prisma.project.findUnique({
+                where: {
+                    id: input.id,
+                },
+            });
+
+            if (!existingProject) {
+                throw new Error("Project not found");
+            }
+
+            return existingProject;
+        }),
+
     create: baseProcedure
         .input(
             z.object({

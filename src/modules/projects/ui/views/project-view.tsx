@@ -1,7 +1,6 @@
 "use client";
 
 import { Suspense } from "react";
-import { HydrationBoundary } from "@tanstack/react-query";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -104,7 +103,7 @@ export const ProjectView = ({ projectId }: ProjectViewProps) => {
 
         {/* Preview Panel */}
         <ResizablePanel defaultSize={75} minSize={50}>
-          <Suspense 
+          <Suspense
             fallback={
               <div className="p-4 h-full flex items-center justify-center">
                 <div className="text-center">

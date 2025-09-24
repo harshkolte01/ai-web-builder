@@ -14,7 +14,7 @@ export async function getSandbox(templateId?: string): Promise<Sandbox> {
   }
   
   try {
-    const sandbox = await Sandbox.create(actualTemplateId);
+    const sandbox = await Sandbox.create(actualTemplateId, { timeoutMs: 12 * 60 * 1000 }); // 12 minutes
     return sandbox;
   } catch (error) {
     console.error("Error creating sandbox:", error);

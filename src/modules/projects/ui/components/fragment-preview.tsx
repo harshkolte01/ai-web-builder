@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ExternalLink, Eye, Code, Maximize2, Minimize2 } from "lucide-react";
+import { Hint } from "@/components/ui/hint";
+import { ExternalLink, Eye, Code, Maximize2, Minimize2, RefreshCw, Globe } from "lucide-react";
 
 interface FragmentPreviewProps {
   fragment: {
@@ -17,19 +18,60 @@ interface FragmentPreviewProps {
     updatedAt: Date | string;
   };
   compact?: boolean;
+  isActive?: boolean;
 }
 
-export const FragmentPreview = ({ fragment, compact = false }: FragmentPreviewProps) => {
+export const FragmentPreview = ({ fragment, compact = false, isActive = true }: FragmentPreviewProps) => {
   const [isExpanded, setIsExpanded] = useState(!compact);
   const [activeTab, setActiveTab] = useState("preview");
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  const fileCount = fragment.files && typeof fragment.files === 'object' 
-    ? Object.keys(fragment.files).length 
+  const fileCount = fragment.files && typeof fragment.files === 'object'
+    ? Object.keys(fragment.files).length
     : 0;
 
-  const files = fragment.files && typeof fragment.files === 'object' 
-    ? fragment.files 
+  const files = fragment.files && typeof fragment.files === 'object'
+    ? fragment.files
     : {};
+
+  // Only render if fragment is active
+  if (!isActive) {
+    return null;
+  }
+
+  const handleRefresh = () => {
+    if (iframeRef.current) {
+      setIsRefreshing(true);
+      
+      // Force iframe refresh by adding a timestamp parameter to bypass cache
+      const originalUrl = fragment.sandboxUrl;
+      const separator = originalUrl.includes('?') ? '&' : '?';
+      const refreshUrl = `${originalUrl}${separator}_refresh=${Date.now()}`;
+      
+      // First set to about:blank to ensure a clean reload
+      iframeRef.current.src = 'about:blank';
+      
+      // Then set to the refresh URL after a brief delay
+      setTimeout(() => {
+        if (iframeRef.current) {
+          iframeRef.current.src = refreshUrl;
+        }
+      }, 100);
+      
+      // Reset refreshing state after iframe loads
+      setTimeout(() => setIsRefreshing(false), 2000);
+    }
+  };
+
+  const formatUrl = (url: string) => {
+    try {
+      const urlObj = new URL(url);
+      return urlObj.hostname + urlObj.pathname;
+    } catch {
+      return url;
+    }
+  };
 
   if (compact && !isExpanded) {
     return (
@@ -45,24 +87,28 @@ export const FragmentPreview = ({ fragment, compact = false }: FragmentPreviewPr
             </Badge>
           </div>
           <div className="flex gap-2 flex-shrink-0 w-full sm:w-auto">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs flex-1 sm:flex-none"
-              onClick={() => window.open(fragment.sandboxUrl, '_blank')}
-            >
-              <ExternalLink className="h-3 w-3 mr-1" />
-              <span className="hidden xs:inline">Open</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs flex-1 sm:flex-none"
-              onClick={() => setIsExpanded(true)}
-            >
-              <Maximize2 className="h-3 w-3 mr-1" />
-              <span className="hidden xs:inline">Preview</span>
-            </Button>
+            <Hint hint="Open in new tab">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs flex-1 sm:flex-none"
+                onClick={() => window.open(fragment.sandboxUrl, '_blank')}
+              >
+                <ExternalLink className="h-3 w-3 mr-1" />
+                <span className="hidden xs:inline">Open</span>
+              </Button>
+            </Hint>
+            <Hint hint="Expand preview">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs flex-1 sm:flex-none"
+                onClick={() => setIsExpanded(true)}
+              >
+                <Maximize2 className="h-3 w-3 mr-1" />
+                <span className="hidden xs:inline">Preview</span>
+              </Button>
+            </Hint>
           </div>
         </div>
       </div>
@@ -81,24 +127,60 @@ export const FragmentPreview = ({ fragment, compact = false }: FragmentPreviewPr
             </div>
             <div className="flex gap-2">
               {compact && (
+                <Hint hint="Minimize preview">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setIsExpanded(false)}
+                  >
+                    <Minimize2 className="h-4 w-4" />
+                  </Button>
+                </Hint>
+              )}
+              <Hint hint="Refresh preview">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleRefresh}
+                  disabled={isRefreshing}
+                >
+                  <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  Refresh
+                </Button>
+              </Hint>
+              <Hint hint="Open in new tab">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => window.open(fragment.sandboxUrl, '_blank')}
+                >
+                  <ExternalLink className="h-4 w-4 mr-2" />
+                  Open in New Tab
+                </Button>
+              </Hint>
+            </div>
+          </div>
+          
+          {/* Address Bar */}
+          <div className="mb-4 p-2 bg-gray-50 dark:bg-gray-800/50 rounded-md border border-gray-200 dark:border-gray-700">
+            <div className="flex items-center gap-2 text-sm">
+              <Globe className="h-4 w-4 text-gray-500 dark:text-gray-400 flex-shrink-0" />
+              <span className="text-gray-600 dark:text-gray-300 font-mono truncate">
+                {formatUrl(fragment.sandboxUrl)}
+              </span>
+              <Hint hint="Copy URL">
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => setIsExpanded(false)}
+                  className="h-6 px-2 ml-auto"
+                  onClick={() => navigator.clipboard.writeText(fragment.sandboxUrl)}
                 >
-                  <Minimize2 className="h-4 w-4" />
+                  <Code className="h-3 w-3" />
                 </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => window.open(fragment.sandboxUrl, '_blank')}
-              >
-                <ExternalLink className="h-4 w-4 mr-2" />
-                Open in New Tab
-              </Button>
+              </Hint>
             </div>
           </div>
+
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="preview" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm">
               <span>Preview</span>
@@ -112,20 +194,23 @@ export const FragmentPreview = ({ fragment, compact = false }: FragmentPreviewPr
         <TabsContent value="preview" className="flex-1 p-4 pt-2 overflow-hidden">
           <div className="relative h-full">
             <iframe
+              ref={iframeRef}
               src={fragment.sandboxUrl}
               className="w-full h-full rounded border bg-white dark:bg-gray-900 shadow-sm"
               title={`Preview: ${fragment.title}`}
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
             />
             <div className="absolute top-2 right-2 opacity-0 hover:opacity-100 transition-opacity">
-              <Button
-                size="sm"
-                className="h-8 px-3 text-xs bg-black/80 hover:bg-black text-white"
-                onClick={() => window.open(fragment.sandboxUrl, '_blank')}
-              >
-                <ExternalLink className="h-3 w-3 mr-1" />
-                Full Screen
-              </Button>
+              <Hint hint="Open in full screen">
+                <Button
+                  size="sm"
+                  className="h-8 px-3 text-xs bg-black/80 hover:bg-black text-white"
+                  onClick={() => window.open(fragment.sandboxUrl, '_blank')}
+                >
+                  <ExternalLink className="h-3 w-3 mr-1" />
+                  Full Screen
+                </Button>
+              </Hint>
             </div>
           </div>
         </TabsContent>

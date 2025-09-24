@@ -513,7 +513,7 @@ Current Agent State:
 export const codeAgentTask = task({
   id: "code-agent",
   description: "Expert Coding agent",
-  maxDuration: 300,
+  maxDuration: 600,
   run: async (payload: { request: string; messageId?: string }, { ctx }) => {
     logger.log("Starting code agent task with network lifecycle", { payload, ctx });
 
@@ -601,7 +601,7 @@ export const codeAgentTask = task({
           if (originalMessage) {
             const errorMessage = await prisma.message.create({
               data: {
-                content: "Something went wrong. Please try again.",
+                content: "There is some problem. Please enter the prompt again",
                 role: "ASSISTANT",
                 type: "ERROR",
                 projectID: originalMessage.projectID,
@@ -685,9 +685,33 @@ export const codeAgentTask = task({
     } catch (error) {
       logger.error("Error in code agent task", { error });
       
+      // Handle critical errors by creating error message in database
+      if (payload.messageId) {
+        try {
+          const originalMessage = await prisma.message.findUnique({
+            where: { id: payload.messageId },
+            select: { projectID: true }
+          });
+
+          if (originalMessage) {
+            await prisma.message.create({
+              data: {
+                content: "There is some problem. Please enter the prompt again",
+                role: "ASSISTANT",
+                type: "ERROR",
+                projectID: originalMessage.projectID,
+              },
+            });
+            logger.log("Critical error message saved to database", { messageId: payload.messageId });
+          }
+        } catch (dbError) {
+          logger.error("Failed to save critical error message to database", { error: dbError, messageId: payload.messageId });
+        }
+      }
+      
       return {
         success: false,
-        message: "Failed to complete code agent task",
+        message: "There is some problem. Please enter the prompt again",
         error: error instanceof Error ? error.message : "Unknown error",
         sandboxUrl: sandbox ? getSandboxUrl(sandbox, 3000) : '',
         title: payload.request.substring(0, 50) + '...',

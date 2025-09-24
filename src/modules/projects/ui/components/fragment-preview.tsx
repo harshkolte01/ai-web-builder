@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect, memo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,11 +21,13 @@ interface FragmentPreviewProps {
   isActive?: boolean;
 }
 
-export const FragmentPreview = ({ fragment, compact = false, isActive = true }: FragmentPreviewProps) => {
+export const FragmentPreview = memo(({ fragment, compact = false, isActive = true }: FragmentPreviewProps) => {
   const [isExpanded, setIsExpanded] = useState(!compact);
   const [activeTab, setActiveTab] = useState("preview");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const previousFragmentId = useRef<string | null>(null);
 
   // Parse files from JSON if needed
   let parsedFiles: Record<string, string> = {};
@@ -84,6 +86,14 @@ export const FragmentPreview = ({ fragment, compact = false, isActive = true }: 
 
   const fileCount = Object.keys(parsedFiles).length;
   const files = parsedFiles;
+
+  // Prevent unnecessary iframe reloads when fragment data hasn't changed
+  useEffect(() => {
+    if (previousFragmentId.current !== fragment.id) {
+      previousFragmentId.current = fragment.id;
+      setIframeLoaded(false);
+    }
+  }, [fragment.id]);
 
   // Only render if fragment is active
   if (!isActive) {
@@ -249,7 +259,16 @@ export const FragmentPreview = ({ fragment, compact = false, isActive = true }: 
               className="w-full h-full rounded border bg-white dark:bg-gray-900 shadow-sm"
               title={`Preview: ${fragment.title}`}
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              onLoad={() => setIframeLoaded(true)}
             />
+            {!iframeLoaded && (
+              <div className="absolute inset-0 flex items-center justify-center bg-gray-50 dark:bg-gray-800 rounded border">
+                <div className="flex flex-col items-center gap-2">
+                  <RefreshCw className="h-6 w-6 animate-spin text-gray-400" />
+                  <span className="text-sm text-gray-500">Loading preview...</span>
+                </div>
+              </div>
+            )}
             <div className="absolute top-2 right-2 opacity-0 hover:opacity-100 transition-opacity">
               <Hint hint="Open in full screen">
                 <Button
@@ -276,4 +295,6 @@ export const FragmentPreview = ({ fragment, compact = false, isActive = true }: 
       </Tabs>
     </div>
   );
-};
+});
+
+FragmentPreview.displayName = "FragmentPreview";

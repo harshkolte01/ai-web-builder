@@ -14,6 +14,7 @@ interface MessagesContainerProps {
 export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [lastUserMessageId, setLastUserMessageId] = useState<string | null>(null);
+  const [hasInitializedNewProject, setHasInitializedNewProject] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -25,6 +26,23 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
   const { data: project } = useSuspenseQuery(
     trpc.projects.getOne.queryOptions({ id: projectId })
   );
+
+  // Check if this is a newly created project (no messages yet) and start AI generation
+  useEffect(() => {
+    if (!hasInitializedNewProject && messages.data && project) {
+      // If there are no messages or only one USER message (the initial prompt), show AI thinking
+      const hasOnlyUserMessage = messages.data.length === 1 && messages.data[0].role === 'USER';
+      const hasNoMessages = messages.data.length === 0;
+      
+      if (hasOnlyUserMessage || hasNoMessages) {
+        setIsAiGenerating(true);
+        if (hasOnlyUserMessage) {
+          setLastUserMessageId(messages.data[0].id);
+        }
+      }
+      setHasInitializedNewProject(true);
+    }
+  }, [messages.data, project, hasInitializedNewProject]);
 
   // Auto scroll to bottom when new messages arrive or AI is generating
   const scrollToBottom = () => {
@@ -51,17 +69,49 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
     }
   }, [messages.data, isAiGenerating, lastUserMessageId]);
 
-  // Polling effect to check for AI responses when generating
+  // Optimized polling effect to check for AI responses when generating
   useEffect(() => {
     let pollInterval: NodeJS.Timeout;
     
     if (isAiGenerating && lastUserMessageId) {
-      pollInterval = setInterval(() => {
-        // Refetch messages to check for AI response
-        queryClient.invalidateQueries({
-          queryKey: ["messages", "getMany", { projectId }]
-        });
-      }, 2000); // Poll every 2 seconds
+      pollInterval = setInterval(async () => {
+        // Use a more targeted approach - fetch fresh data and compare
+        const currentData = queryClient.getQueryData(["messages", "getMany", { projectId }]) as any;
+        
+        try {
+          // Fetch fresh messages data
+          const freshData = await queryClient.fetchQuery(
+            trpc.messages.getMany.queryOptions({ projectId })
+          );
+          
+          if (currentData && freshData) {
+            // Check if there are new AI messages after the last user message
+            const lastUserMessageIndex = currentData.data?.findIndex((msg: any) => msg.id === lastUserMessageId) ?? -1;
+            const freshLastUserMessageIndex = freshData.data?.findIndex((msg: any) => msg.id === lastUserMessageId) ?? -1;
+            
+            if (lastUserMessageIndex !== -1 && freshLastUserMessageIndex !== -1) {
+              const currentAiMessages = currentData.data?.slice(lastUserMessageIndex + 1).filter((msg: any) => msg.role === 'ASSISTANT') ?? [];
+              const freshAiMessages = freshData.data?.slice(freshLastUserMessageIndex + 1).filter((msg: any) => msg.role === 'ASSISTANT') ?? [];
+              
+              // Only update if there are new AI messages
+              if (freshAiMessages.length > currentAiMessages.length) {
+                // Use setQueryData for a more controlled update instead of invalidateQueries
+                queryClient.setQueryData(["messages", "getMany", { projectId }], freshData);
+                
+                // Stop generating state
+                setIsAiGenerating(false);
+                setLastUserMessageId(null);
+              }
+            }
+          }
+        } catch (error) {
+          console.error('Error checking for AI responses:', error);
+          // Fallback to invalidation if fetch fails
+          queryClient.invalidateQueries({
+            queryKey: ["messages", "getMany", { projectId }]
+          });
+        }
+      }, 1500); // Reduced to 1.5 seconds for faster response
     }
 
     return () => {
@@ -69,7 +119,7 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
         clearInterval(pollInterval);
       }
     };
-  }, [isAiGenerating, lastUserMessageId, projectId, queryClient]);
+  }, [isAiGenerating, lastUserMessageId, projectId, queryClient, trpc.messages.getMany]);
 
   const handleGenerationStart = () => {
     setIsAiGenerating(true);

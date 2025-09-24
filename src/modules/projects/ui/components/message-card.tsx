@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import { Card } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +45,7 @@ interface MessageCardProps {
   };
 }
 
-export const MessageCard = ({ message }: MessageCardProps) => {
+export const MessageCard = memo(({ message }: MessageCardProps) => {
   const isUser = message.role === "USER";
 
   return (
@@ -93,4 +93,6 @@ export const MessageCard = ({ message }: MessageCardProps) => {
       </Card>
     </Fragment>
   );
-};
+});
+
+MessageCard.displayName = "MessageCard";

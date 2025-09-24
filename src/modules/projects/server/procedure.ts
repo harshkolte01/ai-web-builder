@@ -1,12 +1,15 @@
-import { baseProcedure, createTRPCRouter } from "@/trpc/init";
+import { baseProcedure, protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { MessageRole, MessageType } from "@/generated/prisma";
 import { tasks } from "@trigger.dev/sdk/v3";
 
 export const projectRouter = createTRPCRouter({
-    getMany: baseProcedure.query(async () => {
+    getMany: protectedProcedure.query(async ({ ctx }) => {
         const projects = await prisma.project.findMany({
+            where: {
+                userId: ctx.userId, // Only get projects for the authenticated user
+            },
             orderBy: { updatedAt: 'desc' },
             include: {
                 messages: {
@@ -17,43 +20,52 @@ export const projectRouter = createTRPCRouter({
         return projects;
     }),
     
-    getById: baseProcedure
+    getById: protectedProcedure
         .input(z.object({
             id: z.string()
         }))
-        .query(async ({ input }) => {
+        .query(async ({ input, ctx }) => {
             const project = await prisma.project.findUnique({
-                where: { id: input.id },
+                where: {
+                    id: input.id,
+                    userId: ctx.userId, // Ensure user can only access their own projects
+                },
                 include: {
                     messages: {
                         orderBy: { createdAt: 'asc' }
                     }
                 }
             });
+            
+            if (!project) {
+                throw new Error("Project not found or access denied");
+            }
+            
             return project;
         }),
 
-    getOne: baseProcedure
+    getOne: protectedProcedure
         .input(
             z.object({
                 id: z.string().min(1, "Project ID is required"),
             })
         )
-        .query(async ({ input }) => {
+        .query(async ({ input, ctx }) => {
             const existingProject = await prisma.project.findUnique({
                 where: {
                     id: input.id,
+                    userId: ctx.userId, // Ensure user can only access their own projects
                 },
             });
 
             if (!existingProject) {
-                throw new Error("Project not found");
+                throw new Error("Project not found or access denied");
             }
 
             return existingProject;
         }),
 
-    create: baseProcedure
+    create: protectedProcedure
         .input(
             z.object({
                 name: z.string().min(1, { message: "Project name is required." }),
@@ -64,11 +76,12 @@ export const projectRouter = createTRPCRouter({
                 type: z.enum(["RESULT", "ERROR"]).default("RESULT"),
             }),
         )
-        .mutation(async ({ input }) => {
+        .mutation(async ({ input, ctx }) => {
             // Create project first
             const createdProject = await prisma.project.create({
                 data: {
                     name: input.name,
+                    userId: ctx.userId, // Associate project with authenticated user
                 },
             });
 
@@ -106,7 +119,7 @@ export const projectRouter = createTRPCRouter({
             }
         }),
 
-    addMessage: baseProcedure
+    addMessage: protectedProcedure
         .input(
             z.object({
                 projectId: z.string(),
@@ -117,14 +130,17 @@ export const projectRouter = createTRPCRouter({
                 type: z.enum(["RESULT", "ERROR"]).default("RESULT"),
             }),
         )
-        .mutation(async ({ input }) => {
-            // Verify project exists
+        .mutation(async ({ input, ctx }) => {
+            // Verify project exists and belongs to the user
             const project = await prisma.project.findUnique({
-                where: { id: input.projectId }
+                where: {
+                    id: input.projectId,
+                    userId: ctx.userId, // Ensure user can only add messages to their own projects
+                }
             });
 
             if (!project) {
-                throw new Error("Project not found");
+                throw new Error("Project not found or access denied");
             }
 
             // Create the message
@@ -157,11 +173,23 @@ export const projectRouter = createTRPCRouter({
             }
         }),
 
-    delete: baseProcedure
+    delete: protectedProcedure
         .input(z.object({
             id: z.string()
         }))
-        .mutation(async ({ input }) => {
+        .mutation(async ({ input, ctx }) => {
+            // Verify project exists and belongs to the user before deleting
+            const project = await prisma.project.findUnique({
+                where: {
+                    id: input.id,
+                    userId: ctx.userId,
+                }
+            });
+
+            if (!project) {
+                throw new Error("Project not found or access denied");
+            }
+
             const deletedProject = await prisma.project.delete({
                 where: { id: input.id }
             });

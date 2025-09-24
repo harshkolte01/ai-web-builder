@@ -22,9 +22,6 @@ export const ProjectPreview = ({ projectId }: ProjectPreviewProps) => {
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className="flex-shrink-0 p-4 border-b bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700">
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Live Preview</h2>
-      </div>
       
       <div className="flex-1 overflow-hidden">
         {latestFragment ? (

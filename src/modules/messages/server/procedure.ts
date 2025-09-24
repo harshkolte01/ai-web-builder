@@ -1,17 +1,29 @@
-import { baseProcedure, createTRPCRouter } from "@/trpc/init";
+import { baseProcedure, protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { MessageRole, MessageType } from "@/generated/prisma";
 import { tasks } from "@trigger.dev/sdk/v3";
 
 export const messageRouter = createTRPCRouter({
-    getMany: baseProcedure
+    getMany: protectedProcedure
         .input(
             z.object({
                 projectId: z.string().min(1, "Project ID is required"),
             })
         )
-        .query(async ({ input }) => {
+        .query(async ({ input, ctx }) => {
+            // First verify the project belongs to the user
+            const project = await prisma.project.findUnique({
+                where: {
+                    id: input.projectId,
+                    userId: ctx.userId, // Ensure user can only access their own project's messages
+                }
+            });
+
+            if (!project) {
+                throw new Error("Project not found or access denied");
+            }
+
             const messages = await prisma.message.findMany({
                 where: {
                     projectID: input.projectId,
@@ -26,7 +38,7 @@ export const messageRouter = createTRPCRouter({
                 fragment: true,
             };
         }),
-    create: baseProcedure
+    create: protectedProcedure
         .input(
             z.object({
                 value: z.string()
@@ -37,14 +49,17 @@ export const messageRouter = createTRPCRouter({
                 projectId: z.string(),
             }),
         )
-        .mutation(async ({ input }) => {
-            // Verify project exists
+        .mutation(async ({ input, ctx }) => {
+            // Verify project exists and belongs to the user
             const project = await prisma.project.findUnique({
-                where: { id: input.projectId }
+                where: {
+                    id: input.projectId,
+                    userId: ctx.userId, // Ensure user can only create messages in their own projects
+                }
             });
 
             if (!project) {
-                throw new Error("Project not found");
+                throw new Error("Project not found or access denied");
             }
 
             const createdMessage = await prisma.message.create({

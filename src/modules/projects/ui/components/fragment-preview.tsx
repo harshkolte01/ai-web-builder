@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Hint } from "@/components/ui/hint";
+import { FileExplorer } from "@/components/file-explorer";
 import { ExternalLink, Eye, Code, Maximize2, Minimize2, RefreshCw, Globe } from "lucide-react";
 
 interface FragmentPreviewProps {
@@ -27,13 +27,63 @@ export const FragmentPreview = ({ fragment, compact = false, isActive = true }: 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  const fileCount = fragment.files && typeof fragment.files === 'object'
-    ? Object.keys(fragment.files).length
-    : 0;
+  // Parse files from JSON if needed
+  let parsedFiles: Record<string, string> = {};
+  try {
+    console.log('Fragment files raw:', fragment.files);
+    console.log('Fragment files type:', typeof fragment.files);
+    
+    if (fragment.files) {
+      let fragmentData: any;
+      
+      if (typeof fragment.files === 'string') {
+        fragmentData = JSON.parse(fragment.files);
+      } else if (typeof fragment.files === 'object') {
+        fragmentData = fragment.files;
+      }
+      
+      console.log('Fragment data after parsing:', fragmentData);
+      console.log('Is fragmentData array?', Array.isArray(fragmentData));
+      
+      // Check if the data has a 'files' property (nested structure)
+      if (fragmentData && fragmentData.files) {
+        console.log('Found nested files property');
+        if (Array.isArray(fragmentData.files)) {
+          console.log('Files is array, processing...');
+          // Handle array format: [{path: "...", content: "..."}, ...]
+          fragmentData.files.forEach((file: any) => {
+            if (file.path && file.content) {
+              parsedFiles[file.path] = file.content;
+            }
+          });
+        } else if (typeof fragmentData.files === 'object') {
+          console.log('Files is object, using directly');
+          // Handle object format: {"file.js": "content", ...}
+          parsedFiles = fragmentData.files;
+        }
+      } else if (Array.isArray(fragmentData)) {
+        console.log('Direct array format, processing...');
+        // Handle direct array format: [{path: "...", content: "..."}, ...]
+        fragmentData.forEach((file: any) => {
+          if (file.path && file.content) {
+            parsedFiles[file.path] = file.content;
+          }
+        });
+      } else if (fragmentData && typeof fragmentData === 'object') {
+        console.log('Direct object format, using as is');
+        // If it's a direct object with file paths as keys
+        parsedFiles = fragmentData;
+      }
+      
+      console.log('Final parsed files:', parsedFiles);
+    }
+  } catch (error) {
+    console.error('Error parsing fragment files:', error);
+    parsedFiles = {};
+  }
 
-  const files = fragment.files && typeof fragment.files === 'object'
-    ? fragment.files
-    : {};
+  const fileCount = Object.keys(parsedFiles).length;
+  const files = parsedFiles;
 
   // Only render if fragment is active
   if (!isActive) {
@@ -215,21 +265,13 @@ export const FragmentPreview = ({ fragment, compact = false, isActive = true }: 
           </div>
         </TabsContent>
         
-        <TabsContent value="files" className="flex-1 p-2 sm:p-4 overflow-hidden">
-          <div className="h-full overflow-y-auto space-y-2 scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-gray-100 dark:scrollbar-thumb-gray-600 dark:scrollbar-track-gray-800">
-            {Object.entries(files).map(([fileName, content]) => (
-              <div key={fileName} className="bg-gray-50 dark:bg-gray-800 rounded p-2 sm:p-3">
-                <div className="flex items-center gap-2 mb-2">
-                  <Code className="h-3 w-3 sm:h-4 sm:w-4 text-gray-600 dark:text-gray-400 flex-shrink-0" />
-                  <span className="font-mono text-xs sm:text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{fileName}</span>
-                </div>
-                <pre className="text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap max-h-24 sm:max-h-32 overflow-y-auto bg-white dark:bg-gray-900 p-2 rounded break-words scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-gray-100 dark:scrollbar-thumb-gray-600 dark:scrollbar-track-gray-800">
-                  {typeof content === 'string' ? content.slice(0, 500) : JSON.stringify(content, null, 2).slice(0, 500)}
-                  {(typeof content === 'string' ? content : JSON.stringify(content)).length > 500 && '...'}
-                </pre>
-              </div>
-            ))}
-          </div>
+        <TabsContent value="files" className="flex-1 m-0 overflow-hidden">
+          <FileExplorer
+            files={files}
+            onFileSelect={(filePath, content) => {
+              console.log('Selected file:', filePath, 'Content:', content);
+            }}
+          />
         </TabsContent>
       </Tabs>
     </div>

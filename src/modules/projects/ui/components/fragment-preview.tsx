@@ -3,10 +3,10 @@
 import { useState, useRef, useEffect, memo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger, TabsList } from "@/components/ui/tabs";
 import { Hint } from "@/components/ui/hint";
 import { FileExplorer } from "@/components/file-explorer";
-import { ExternalLink, Eye, Code, Maximize2, Minimize2, RefreshCw, Globe } from "lucide-react";
+import { ExternalLink, Eye, Code, Maximize2, Minimize2, RefreshCw } from "lucide-react";
 
 interface FragmentPreviewProps {
   fragment: {
@@ -19,9 +19,10 @@ interface FragmentPreviewProps {
   };
   compact?: boolean;
   isActive?: boolean;
+  projectName?: string;
 }
 
-export const FragmentPreview = memo(({ fragment, compact = false, isActive = true }: FragmentPreviewProps) => {
+export const FragmentPreview = memo(({ fragment, compact = false, isActive = true, projectName }: FragmentPreviewProps) => {
   const [isExpanded, setIsExpanded] = useState(!compact);
   const [activeTab, setActiveTab] = useState("preview");
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -124,14 +125,6 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
     }
   };
 
-  const formatUrl = (url: string) => {
-    try {
-      const urlObj = new URL(url);
-      return urlObj.hostname + urlObj.pathname;
-    } catch {
-      return url;
-    }
-  };
 
   if (compact && !isExpanded) {
     return (
@@ -176,24 +169,54 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden bg-background">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
-        <div className="flex-shrink-0 px-4 pt-4 pb-2">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Eye className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-              <h3 className="font-semibold text-gray-800 dark:text-gray-200">{fragment.title}</h3>
-              <Badge variant="secondary">Live Preview</Badge>
+        {/* Perfect Header Design */}
+        <div className="flex-shrink-0 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+          <div className="flex items-center justify-between px-3 sm:px-6 py-3 sm:py-4">
+            {/* Left: Navigation Tabs */}
+            <div className="flex items-center">
+              <TabsList className="bg-muted/30 p-1 rounded-lg border border-border/50">
+                <TabsTrigger
+                  value="files"
+                  className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm font-medium rounded-md transition-all duration-200 hover:bg-muted/50 data-[state=active]:bg-background data-[state=active]:shadow-sm data-[state=active]:border data-[state=active]:border-border/50"
+                >
+                  <Code className="h-3 w-3 sm:h-4 sm:w-4" />
+                  <span className="hidden xs:inline">Files</span>
+                  <span className="ml-1 text-xs bg-primary/10 text-primary px-1 sm:px-1.5 py-0.5 rounded-full font-medium">
+                    {fileCount}
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger
+                  value="preview"
+                  className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-2 text-xs sm:text-sm font-medium rounded-md transition-all duration-200 hover:bg-muted/50 data-[state=active]:bg-background data-[state=active]:shadow-sm data-[state=active]:border data-[state=active]:border-border/50"
+                >
+                  <Eye className="h-3 w-3 sm:h-4 sm:w-4" />
+                  <span className="hidden xs:inline">Preview</span>
+                </TabsTrigger>
+              </TabsList>
             </div>
-            <div className="flex gap-2">
+
+            {/* Center: Project Name */}
+            <div className="flex-1 flex justify-center px-2 sm:px-8">
+              <div className="text-center">
+                <h1 className="text-sm sm:text-xl font-semibold text-foreground tracking-tight truncate max-w-md">
+                  {projectName || fragment.title}
+                </h1>
+              </div>
+            </div>
+
+            {/* Right: Action Buttons */}
+            <div className="flex items-center gap-1 sm:gap-2">
               {compact && (
                 <Hint hint="Minimize preview">
                   <Button
                     size="sm"
                     variant="ghost"
+                    className="h-8 w-8 sm:h-9 sm:w-9 p-0 hover:bg-muted transition-colors duration-200"
                     onClick={() => setIsExpanded(false)}
                   >
-                    <Minimize2 className="h-4 w-4" />
+                    <Minimize2 className="h-3 w-3 sm:h-4 sm:w-4" />
                   </Button>
                 </Hint>
               )}
@@ -201,82 +224,56 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-8 sm:h-9 px-2 sm:px-3 hover:bg-muted transition-all duration-200"
                   onClick={handleRefresh}
                   disabled={isRefreshing}
                 >
-                  <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-                  Refresh
+                  <RefreshCw className={`h-3 w-3 sm:h-4 sm:w-4 transition-transform duration-500 ${isRefreshing ? 'animate-spin' : ''}`} />
                 </Button>
               </Hint>
               <Hint hint="Open in new tab">
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-8 sm:h-9 px-2 sm:px-3 hover:bg-muted transition-all duration-200"
                   onClick={() => window.open(fragment.sandboxUrl, '_blank')}
                 >
-                  <ExternalLink className="h-4 w-4 mr-2" />
-                  Open in New Tab
+                  <ExternalLink className="h-3 w-3 sm:h-4 sm:w-4" />
                 </Button>
               </Hint>
             </div>
           </div>
-          
-          {/* Address Bar */}
-          <div className="mb-4 p-2 bg-gray-50 dark:bg-gray-800/50 rounded-md border border-gray-200 dark:border-gray-700">
-            <div className="flex items-center gap-2 text-sm">
-              <Globe className="h-4 w-4 text-gray-500 dark:text-gray-400 flex-shrink-0" />
-              <span className="text-gray-600 dark:text-gray-300 font-mono truncate">
-                {formatUrl(fragment.sandboxUrl)}
-              </span>
-              <Hint hint="Copy URL">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 ml-auto"
-                  onClick={() => navigator.clipboard.writeText(fragment.sandboxUrl)}
-                >
-                  <Code className="h-3 w-3" />
-                </Button>
-              </Hint>
-            </div>
-          </div>
-
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="preview" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm">
-              <span>Preview</span>
-            </TabsTrigger>
-            <TabsTrigger value="files" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm">
-              <span>Files ({fileCount})</span>
-            </TabsTrigger>
-          </TabsList>
         </div>
         
-        <TabsContent value="preview" className="flex-1 p-4 pt-2 overflow-hidden">
+        <TabsContent value="preview" className="flex-1 p-3 sm:p-6 overflow-hidden animate-in fade-in-50 duration-200">
           <div className="relative h-full">
             <iframe
               ref={iframeRef}
               src={fragment.sandboxUrl}
-              className="w-full h-full rounded border bg-white dark:bg-gray-900 shadow-sm"
+              className="w-full h-full rounded-lg border border-border bg-background shadow-lg transition-all duration-300 hover:shadow-xl"
               title={`Preview: ${fragment.title}`}
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
               onLoad={() => setIframeLoaded(true)}
             />
             {!iframeLoaded && (
-              <div className="absolute inset-0 flex items-center justify-center bg-gray-50 dark:bg-gray-800 rounded border">
-                <div className="flex flex-col items-center gap-2">
-                  <RefreshCw className="h-6 w-6 animate-spin text-gray-400" />
-                  <span className="text-sm text-gray-500">Loading preview...</span>
+              <div className="absolute inset-0 flex items-center justify-center bg-muted/50 rounded-lg border border-border backdrop-blur-sm">
+                <div className="flex flex-col items-center gap-3 p-6">
+                  <div className="relative">
+                    <RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" />
+                    <div className="absolute inset-0 h-8 w-8 rounded-full border-2 border-primary/20 animate-pulse" />
+                  </div>
+                  <span className="text-sm font-medium text-muted-foreground">Loading preview...</span>
                 </div>
               </div>
             )}
-            <div className="absolute top-2 right-2 opacity-0 hover:opacity-100 transition-opacity">
+            <div className="absolute top-4 right-4 opacity-0 hover:opacity-100 transition-all duration-300 transform hover:scale-105">
               <Hint hint="Open in full screen">
                 <Button
                   size="sm"
-                  className="h-8 px-3 text-xs bg-black/80 hover:bg-black text-white"
+                  className="h-8 px-3 text-xs bg-background/90 hover:bg-background border border-border shadow-lg backdrop-blur-sm transition-all duration-200"
                   onClick={() => window.open(fragment.sandboxUrl, '_blank')}
                 >
-                  <ExternalLink className="h-3 w-3 mr-1" />
+                  <ExternalLink className="h-3 w-3 mr-1.5" />
                   Full Screen
                 </Button>
               </Hint>
@@ -284,13 +281,15 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
           </div>
         </TabsContent>
         
-        <TabsContent value="files" className="flex-1 m-0 overflow-hidden">
-          <FileExplorer
-            files={files}
-            onFileSelect={(filePath, content) => {
-              console.log('Selected file:', filePath, 'Content:', content);
-            }}
-          />
+        <TabsContent value="files" className="flex-1 m-0 overflow-hidden animate-in fade-in-50 duration-200">
+          <div className="h-full bg-muted/30">
+            <FileExplorer
+              files={files}
+              onFileSelect={(filePath, content) => {
+                console.log('Selected file:', filePath, 'Content:', content);
+              }}
+            />
+          </div>
         </TabsContent>
       </Tabs>
     </div>

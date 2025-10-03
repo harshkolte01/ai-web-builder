@@ -1,40 +1,42 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, ChevronDown, Folder, FolderOpen } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, FileText, Code2, Image, FileJson, Hash, FileCode } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TreeItem, TreeViewProps } from "@/types";
 
-// File type icons mapping using Lucide icons
+// Simplified file type icons with better colors
 const getFileIcon = (fileName: string) => {
   const extension = fileName.split('.').pop()?.toLowerCase();
-  
+
   switch (extension) {
     case 'tsx':
     case 'jsx':
-      return '⚛️';
+      return <Code2 className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     case 'ts':
-      return '🔷';
     case 'js':
-      return '🟨';
+      return <FileCode className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     case 'css':
-      return '🎨';
+    case 'scss':
+    case 'sass':
+      return <Hash className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     case 'json':
-      return '📋';
+      return <FileJson className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     case 'md':
-      return '📝';
+    case 'mdx':
+      return <FileText className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     case 'html':
-      return '🌐';
+      return <FileCode className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     case 'png':
     case 'jpg':
     case 'jpeg':
     case 'gif':
     case 'webp':
-      return '🖼️';
     case 'svg':
-      return '🎨';
+    case 'ico':
+      return <Image className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
     default:
-      return '📄';
+      return <FileText className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />;
   }
 };
 
@@ -47,94 +49,123 @@ interface TreeNodeProps {
 }
 
 const TreeNode = ({ item, level, basePath, onFileSelect, selectedFile }: TreeNodeProps) => {
-  const [isExpanded, setIsExpanded] = useState(true);
-  
+  const [isExpanded, setIsExpanded] = useState(level < 2); // Auto-expand first two levels
+
   if (typeof item === 'string') {
     // It's a file
     const filePath = basePath ? `${basePath}/${item}` : item;
     const isSelected = selectedFile === filePath;
-    
+
     return (
       <div
         className={cn(
-          "flex items-center gap-1 py-1 px-1 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-sm",
-          isSelected && "bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300"
+          "flex items-center gap-2 py-1.5 px-2 cursor-pointer text-sm transition-all duration-150",
+          "hover:bg-muted/50",
+          isSelected && "bg-primary/10 text-primary font-medium"
         )}
-        style={{ paddingLeft: `${level * 12 + 8}px` }}
+        style={{
+          paddingLeft: `${level * 20 + 8}px`,
+          animation: 'slideIn 0.2s ease-out'
+        }}
         onClick={() => onFileSelect?.(filePath)}
       >
-        <span className="text-xs mr-1">{getFileIcon(item)}</span>
-        <span className="text-sm truncate text-gray-700 dark:text-gray-300">{item}</span>
+        <span>
+          {getFileIcon(item)}
+        </span>
+        <span className={cn(
+          "truncate",
+          !isSelected && "text-foreground"
+        )}>
+          {item}
+        </span>
       </div>
     );
   }
-  
+
   // It's a folder
   const [folderName, ...children] = item;
   const folderPath = basePath ? `${basePath}/${folderName}` : folderName;
-  
+
   return (
     <div>
       <div
-        className="flex items-center gap-1 py-1 px-1 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-sm"
-        style={{ paddingLeft: `${level * 12 + 8}px` }}
+        className={cn(
+          "flex items-center gap-2 py-1.5 px-2 cursor-pointer text-sm transition-all duration-150",
+          "hover:bg-muted/50 text-foreground"
+        )}
+        style={{ paddingLeft: `${level * 20 + 8}px` }}
         onClick={() => setIsExpanded(!isExpanded)}
       >
+        <ChevronRight
+          className={cn(
+            "h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 flex-shrink-0",
+            isExpanded && "rotate-90"
+          )}
+        />
         {isExpanded ? (
-          <ChevronDown className="h-3 w-3 text-gray-500 dark:text-gray-400" />
+          <FolderOpen className="h-3.5 w-3.5 text-primary flex-shrink-0" />
         ) : (
-          <ChevronRight className="h-3 w-3 text-gray-500 dark:text-gray-400" />
+          <Folder className="h-3.5 w-3.5 text-primary flex-shrink-0" />
         )}
-        {isExpanded ? (
-          <FolderOpen className="h-4 w-4 text-blue-500 dark:text-blue-400" />
-        ) : (
-          <Folder className="h-4 w-4 text-blue-500 dark:text-blue-400" />
-        )}
-        <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-          {folderName}
-        </span>
+        <span className="font-medium">{folderName}</span>
       </div>
-      
-      {isExpanded && (
-        <div>
-          {children.map((child, index) => (
-            <TreeNode
-              key={`${folderPath}-${index}`}
-              item={child}
-              level={level + 1}
-              basePath={folderPath}
-              onFileSelect={onFileSelect}
-              selectedFile={selectedFile}
-            />
-          ))}
-        </div>
-      )}
+
+      <div
+        className={cn(
+          "overflow-hidden transition-all duration-300",
+          isExpanded ? "max-h-[5000px] opacity-100" : "max-h-0 opacity-0"
+        )}
+      >
+        {isExpanded && children.map((child, index) => (
+          <TreeNode
+            key={`${folderPath}-${index}`}
+            item={child}
+            level={level + 1}
+            basePath={folderPath}
+            onFileSelect={onFileSelect}
+            selectedFile={selectedFile}
+          />
+        ))}
+      </div>
     </div>
   );
 };
 
 export const TreeView = ({ items, onFileSelect, selectedFile, basePath = "" }: TreeViewProps) => {
   return (
-    <div className="h-full overflow-auto bg-gray-50 dark:bg-gray-900 border-r border-gray-200 dark:border-gray-700">
-      <div className="p-1">
-        <div className="flex items-center gap-2 mb-2 px-2 py-1">
-          <Folder className="h-4 w-4 text-blue-500 dark:text-blue-400" />
-          <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
-            Files
-          </span>
+    <div className="h-full overflow-auto scrollbar-thin scrollbar-thumb-gray-600 bg-background">
+      <div className="p-3">
+        <div className="flex items-center gap-2 mb-4 px-2 py-2 border-b border-border">
+          <FolderOpen className="h-4 w-4 text-muted-foreground" />
+          <span className="text-sm font-semibold text-foreground">Explorer</span>
         </div>
-        
-        {items.map((item, index) => (
-          <TreeNode
-            key={index}
-            item={item}
-            level={0}
-            basePath={basePath}
-            onFileSelect={onFileSelect}
-            selectedFile={selectedFile}
-          />
-        ))}
+
+        <div className="space-y-0">
+          {items.map((item, index) => (
+            <TreeNode
+              key={index}
+              item={item}
+              level={0}
+              basePath={basePath}
+              onFileSelect={onFileSelect}
+              selectedFile={selectedFile}
+            />
+          ))}
+        </div>
       </div>
+
+      <style jsx>{`
+        @keyframes slideIn {
+          from {
+            opacity: 0;
+            transform: translateX(-10px);
+          }
+          to {
+            opacity: 1;
+            transform: translateX(0);
+          }
+        }
+      `}</style>
     </div>
   );
 };

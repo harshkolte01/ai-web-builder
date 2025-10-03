@@ -45,6 +45,17 @@ export function TRPCReactProvider(
         httpBatchLink({
           transformer: superjson,
           url: getUrl(),
+          headers() {
+            return {
+              'Content-Type': 'application/json',
+            };
+          },
+          fetch(url, options) {
+            return fetch(url, {
+              ...options,
+              credentials: 'include', // This is crucial for sending cookies
+            });
+          },
         }),
       ],
     }),

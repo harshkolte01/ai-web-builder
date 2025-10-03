@@ -1,29 +1,7 @@
-import { Fragment, memo } from "react";
+import { memo } from "react";
 import { Card } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { FragmentPreview } from "./fragment-preview";
-
-// Consistent date formatting function
-const formatDate = (date: Date | string) => {
-  try {
-    const d = new Date(date);
-    // Check if date is valid
-    if (isNaN(d.getTime())) {
-      return 'Invalid date';
-    }
-    return d.toLocaleString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
-    });
-  } catch (error) {
-    return 'Invalid date';
-  }
-};
 
 interface MessageCardProps {
   message: {
@@ -48,50 +26,44 @@ interface MessageCardProps {
 export const MessageCard = memo(({ message }: MessageCardProps) => {
   const isUser = message.role === "USER";
 
-  return (
-    <Fragment>
-      <Card className={`p-4 ${isUser ? "ml-8" : "mr-8"} overflow-hidden`}>
-        <div className="flex items-start gap-3">
-          <Avatar className="h-8 w-8 flex-shrink-0">
-            <AvatarImage 
-              src={isUser ? undefined : "/ai-avatar.svg"} 
-            />
-            <AvatarFallback>
-              {isUser ? "U" : "AI"}
-            </AvatarFallback>
+  // AI Message - Simple, no block styling
+  if (!isUser) {
+    return (
+      <div className="mb-4 sm:mb-6">
+        <div className="flex items-start gap-2 sm:gap-3 max-w-[95%] sm:max-w-[90%] md:max-w-[85%]">
+          <Avatar className="h-6 w-6 sm:h-7 sm:w-7 flex-shrink-0 mt-1">
+            <AvatarImage src="/ai-avatar.svg" />
+            <AvatarFallback className="text-xs">AI</AvatarFallback>
           </Avatar>
           
-          <div className="flex-1 space-y-2 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-medium text-sm">
-                {isUser ? "User" : "AI Assistant"}
-              </span>
-              <Badge variant={isUser ? "default" : "secondary"} className="text-xs">
-                {message.role}
-              </Badge>
-              {message.type === "ERROR" && (
-                <Badge variant="destructive" className="text-xs">
-                  Error
-                </Badge>
-              )}
-            </div>
-            
-            <div className="text-sm whitespace-pre-wrap break-words">
+          <div className="flex-1 min-w-0">
+            <div className="text-sm sm:text-base whitespace-pre-wrap break-words leading-relaxed text-foreground">
               {message.content}
             </div>
 
             {/* Fragment Preview - Only show for ASSISTANT messages with fragments */}
-            {message.role === "ASSISTANT" && message.fragment && (
-              <FragmentPreview fragment={message.fragment} compact={true} />
+            {message.fragment && (
+              <div className="mt-3 sm:mt-4">
+                <FragmentPreview fragment={message.fragment} compact={true} />
+              </div>
             )}
-            
-            <div className="text-xs text-muted-foreground">
-              {formatDate(message.createdAt)}
-            </div>
           </div>
         </div>
-      </Card>
-    </Fragment>
+      </div>
+    );
+  }
+
+  // User Message - Simple responsive block
+  return (
+    <div className="mb-4 sm:mb-6 flex justify-end">
+      <div className="max-w-[85%] sm:max-w-[75%] md:max-w-[65%]">
+        <Card className="p-2.5 sm:p-3 bg-primary/5 border-primary/20">
+          <div className="text-sm sm:text-base whitespace-pre-wrap break-words leading-relaxed">
+            {message.content}
+          </div>
+        </Card>
+      </div>
+    </div>
   );
 });
 

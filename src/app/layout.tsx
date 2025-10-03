@@ -32,17 +32,38 @@ export default function RootLayout({
     <ClerkProvider>
       <TRPCReactProvider>
         <html lang="en" suppressHydrationWarning>
+          <head>
+            <script
+              dangerouslySetInnerHTML={{
+                __html: `
+                  (function() {
+                    try {
+                      const theme = localStorage.getItem('ui-theme') || 'dark';
+                      const isDark = theme === 'dark' ||
+                        (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                      document.documentElement.classList.toggle('dark', isDark);
+                    } catch (e) {
+                      // Fallback to dark theme if localStorage is not available
+                      document.documentElement.classList.add('dark');
+                    }
+                  })();
+                `,
+              }}
+            />
+          </head>
           <body
             className={`${geistSans.variable} ${geistMono.variable} antialiased`}
           >
             <ErrorBoundary>
               <ThemeProvider
-                defaultTheme="system"
+                defaultTheme="dark"
                 storageKey="ui-theme"
               >
                 <Navbar />
-                <Toaster/>
-                {children}
+                <main className="pt-16 min-h-screen bg-gradient-to-br from-background via-background to-muted/20 background-dots">
+                  <Toaster/>
+                  {children}
+                </main>
               </ThemeProvider>
             </ErrorBoundary>
           </body>

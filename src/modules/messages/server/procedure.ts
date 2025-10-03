@@ -1,7 +1,9 @@
 import { baseProcedure, protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { MessageRole, MessageType } from "@/generated/prisma";
+// Using string literals instead of Prisma enums to avoid import issues
+type MessageRole = "USER" | "ASSISTANT";
+type MessageType = "RESULT" | "ERROR";
 import { tasks } from "@trigger.dev/sdk/v3";
 
 export const messageRouter = createTRPCRouter({
@@ -65,8 +67,8 @@ export const messageRouter = createTRPCRouter({
             const createdMessage = await prisma.message.create({
                 data: {
                     content: input.value,
-                    role: input.role as MessageRole,
-                    type: input.type as MessageType,
+                    role: input.role,
+                    type: input.type,
                     projectID: input.projectId,
                 },
             });

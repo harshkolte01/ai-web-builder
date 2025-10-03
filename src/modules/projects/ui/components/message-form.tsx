@@ -3,8 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Card } from "@/components/ui/card";
-import { Send, Loader2 } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -13,8 +12,27 @@ interface MessageFormProps {
   projectId: string;
   onGenerationStart?: () => void;
   onGenerationEnd?: () => void;
-  onUserMessageCreated?: (messageId: string) => void;
+  onUserMessageCreated?: (messageId: string, taskHandle?: string) => void;
   isAiGenerating?: boolean;
+}
+
+interface Message {
+  id: string;
+  content: string;
+  role: string;
+  type: string;
+  createdAt: Date;
+  updatedAt: Date;
+  projectID: string;
+  fragment: unknown;
+}
+
+interface QueryData {
+  data: Message[];
+}
+
+interface MutationContext {
+  previousMessages?: unknown;
 }
 
 export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onUserMessageCreated, isAiGenerating = false }: MessageFormProps) => {
@@ -35,7 +53,7 @@ export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onU
       const previousMessages = queryClient.getQueryData(["messages", "getMany", { projectId }]);
 
       // Optimistically update to the new value
-      queryClient.setQueryData(["messages", "getMany", { projectId }], (old: any) => {
+      queryClient.setQueryData(["messages", "getMany", { projectId }], (old: QueryData | undefined) => {
         if (!old) return old;
         
         const optimisticMessage = {
@@ -64,11 +82,11 @@ export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onU
       setIsLoading(false);
       
       // Update the optimistic message with the real one
-      queryClient.setQueryData(["messages", "getMany", { projectId }], (old: any) => {
+      queryClient.setQueryData(["messages", "getMany", { projectId }], (old: QueryData | undefined) => {
         if (!old) return old;
         
         // Replace the temporary message with the real one
-        const updatedData = old.data.map((msg: any) =>
+        const updatedData = old.data.map((msg: Message) =>
           msg.id.startsWith('temp-') && msg.content === data.content ? data : msg
         );
 
@@ -78,12 +96,12 @@ export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onU
         };
       });
       
-      // Notify parent component that user message was created
-      onUserMessageCreated?.(data.id);
+      // Notify parent component that user message was created with task handle
+      onUserMessageCreated?.(data.id, (data as Message & { taskHandle?: string }).taskHandle);
       
       toast.success("Message sent successfully");
     },
-    onError: (error: any, variables, context) => {
+    onError: (error: unknown, variables, context: MutationContext | undefined) => {
       setIsLoading(false);
       onGenerationEnd?.();
       
@@ -92,7 +110,7 @@ export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onU
         queryClient.setQueryData(["messages", "getMany", { projectId }], context.previousMessages);
       }
       
-      toast.error(error.message || "Failed to send message");
+      toast.error((error as Error)?.message || "Failed to send message");
     },
   }));
 
@@ -111,7 +129,7 @@ export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onU
         role: "USER",
         type: "RESULT",
       });
-    } catch (error) {
+    } catch {
       // Error handled in mutation
     }
   };
@@ -124,37 +142,36 @@ export const MessageForm = ({ projectId, onGenerationStart, onGenerationEnd, onU
   };
 
   return (
-    <Card className="p-4 overflow-hidden">
-      <form onSubmit={handleSubmit} className="space-y-3">
-        <Textarea
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Ask the AI assistant about your project modifications..."
-          className="min-h-[80px] resize-none"
-          disabled={isLoading || isAiGenerating}
-        />
-        
-        <div className="flex justify-between items-center gap-2 flex-wrap sm:flex-nowrap">
-          <p className="text-xs text-muted-foreground order-2 sm:order-1">
-            Press Enter to send, Shift+Enter for new line
-          </p>
-          
-          <Button
-            type="submit"
-            disabled={!message.trim() || isLoading || isAiGenerating}
-            size="sm"
-            className="gap-2 order-1 sm:order-2 flex-shrink-0"
-          >
-            {isLoading || isAiGenerating ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
-            {isAiGenerating ? "Generating" : "Send"}
-          </Button>
+    <div className="w-full animate-in fade-in-0 slide-in-from-bottom-4 duration-700">
+      <div className="p-2 sm:p-4">
+        {/* Main Message Input */}
+        <div className="relative group">
+          <form onSubmit={handleSubmit}>
+            <Textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Ask the AI assistant about your project modifications..."
+              className="min-h-[120px] sm:min-h-[140px] text-base sm:text-lg resize-none border-2 border-border/50 focus:border-primary/70 transition-all duration-300 hover:border-primary/50 focus:shadow-lg focus:shadow-primary/10 bg-background/50 backdrop-blur-sm rounded-xl p-4 sm:p-6 pr-14 sm:pr-16"
+              disabled={isLoading || isAiGenerating}
+            />
+
+            {/* Floating Action Button inside textarea */}
+            <Button
+              type="submit"
+              disabled={!message.trim() || isLoading || isAiGenerating}
+              size="sm"
+              className="absolute bottom-3 sm:bottom-4 right-3 sm:right-4 h-10 w-10 sm:h-12 sm:w-12 rounded-full bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary/70 transition-all duration-300 hover:scale-110 shadow-lg hover:shadow-xl group touch-manipulation"
+            >
+              {isLoading || isAiGenerating ? (
+                <div className="animate-spin rounded-full h-4 w-4 sm:h-5 sm:w-5 border-b-2 border-white"></div>
+              ) : (
+                <Sparkles className="h-4 w-4 sm:h-5 sm:w-5 group-hover:rotate-12 transition-transform duration-300" />
+              )}
+            </Button>
+          </form>
         </div>
-      </form>
-    </Card>
+      </div>
+    </div>
   );
 };

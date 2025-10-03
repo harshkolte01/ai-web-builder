@@ -9,16 +9,27 @@ export const createTRPCContext = cache(async (opts?: { headers?: Headers }) => {
    */
   try {
     const authResult = await auth();
+    
+    // More explicit logging for debugging
+    if (process.env.NODE_ENV === 'development') {
+      console.log('Auth context:', {
+        userId: authResult?.userId,
+        sessionId: authResult?.sessionId
+      });
+    }
+    
     return {
       userId: authResult?.userId || null,
-      auth: authResult
+      auth: authResult,
+      headers: opts?.headers,
     };
   } catch (error) {
     // If auth() fails (e.g., outside request context), return null userId
-    console.warn('Auth context not available:', error);
+    console.warn('Auth context creation failed:', error);
     return {
       userId: null,
-      auth: null
+      auth: null,
+      headers: opts?.headers,
     };
   }
 });

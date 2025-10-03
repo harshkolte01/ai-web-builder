@@ -1,12 +1,16 @@
-import { logger, task, wait } from "@trigger.dev/sdk/v3";
+import { logger, task, wait, metadata } from "@trigger.dev/sdk/v3";
 import { Sandbox } from "@e2b/code-interpreter";
-import { getSandbox, getSandboxUrl, closeSandbox, lastAssistantTextMessageContent, saveFragmentToDatabase } from "@/trigger/utils";
+import { getSandbox, getSandboxUrl, lastAssistantTextMessageContent, saveFragmentToDatabase } from "@/trigger/utils";
 import { PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
 
 interface AgentState {
   summary: string;
   files: {[path: string]: string};
+}
+
+interface MetadataStream {
+  stream: <T>(key: string, value: AsyncIterable<T> | ReadableStream<T>, signal?: AbortSignal) => Promise<AsyncIterable<T>>;
 }
 
 // Terminal tool definition for the code agent
@@ -246,19 +250,23 @@ export const readFilesTool = {
 // Network function for managing agent lifecycle with max iterations
 const network = async (
   name: string,
-  agents: any[],
+  agents: unknown[],
   maxIteration: number,
   router: (summary: string) => boolean,
   sandbox: Sandbox,
   initialRequest: string,
-  initialState?: AgentState
+  initialState?: AgentState,
+  metadata?: MetadataStream
 ) => {
-  let agentState: AgentState = initialState || {
+  const agentState: AgentState = initialState || {
     summary: `Task: ${initialRequest}`,
     files: {}
   };
   let iteration = 0;
-  let messages: any[] = [
+  const messages: Array<{
+    role: string;
+    content: string | unknown[];
+  }> = [
     {
       role: 'user',
       content: `Please help with this NextJS development request: ${initialRequest}. The sandbox is available at: ${getSandboxUrl(sandbox, 3000)}
@@ -268,8 +276,16 @@ If you need to run any terminal commands, create/update files, or read existing 
   ];
   
   let lastResponse = '';
-  let toolResults: any[] = [];
-  let allFiles: Array<{path: string, content: string}> = [];
+  const toolResults: Array<{
+    tool: string;
+    command?: string;
+    files?: string[];
+    result: {
+      success?: boolean;
+      [key: string]: unknown;
+    };
+  }> = [];
+  const allFiles: Array<{path: string, content: string}> = [];
   let summary = '';
 
   while (iteration < maxIteration) {
@@ -279,6 +295,26 @@ If you need to run any terminal commands, create/update files, or read existing 
       agentStateFiles: Object.keys(agentState.files).length,
       agentStateSummary: agentState.summary.substring(0, 100) + '...'
     });
+
+    // Stream agent log for iteration start
+    if (metadata) {
+      const agentLogStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(JSON.stringify({
+            iteration,
+            phase: 'iteration_start',
+            message: `Starting iteration ${iteration}/${maxIteration}`,
+            timestamp: new Date().toISOString(),
+            details: {
+              agentStateFiles: Object.keys(agentState.files).length,
+              agentStateSummary: agentState.summary.substring(0, 100) + '...'
+            }
+          }));
+          controller.close();
+        }
+      });
+      await metadata.stream("agent-logs", agentLogStream);
+    }
 
     try {
       // Update system prompt with current agent state context
@@ -314,6 +350,38 @@ Current Agent State:
         ]
       };
       
+      // Stream AI request
+      if (metadata) {
+        console.log(`Streaming AI request for iteration ${iteration}/${maxIteration}`);
+        const aiRequestStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(`Consulting AI assistant (iteration ${iteration}/${maxIteration})...\n`);
+            controller.close();
+          }
+        });
+        await metadata.stream("ai-response", aiRequestStream);
+
+        // Stream agent log for AI request
+        const agentLogStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(JSON.stringify({
+              iteration,
+              phase: 'ai_request',
+              message: `Making AI API request with ${messages.length} messages`,
+              timestamp: new Date().toISOString(),
+              details: {
+                messageCount: messages.length,
+                model: requestBody.model,
+                maxTokens: requestBody.max_tokens,
+                toolsAvailable: requestBody.tools.length
+              }
+            }));
+            controller.close();
+          }
+        });
+        await metadata.stream("agent-logs", agentLogStream);
+      }
+
       logger.log("Making AI API request", {
         messageCount: messages.length,
         model: requestBody.model,
@@ -352,26 +420,112 @@ Current Agent State:
       // Extract text content from assistant response
       lastResponse = lastAssistantTextMessageContent([assistantMessage]);
       
+      // Stream the AI response if metadata is available
+      if (metadata && lastResponse) {
+        console.log("Streaming AI response:", lastResponse.substring(0, 100) + "...");
+        const responseStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(`AI Response: ${lastResponse.substring(0, 100)}...\n`);
+            controller.close();
+          }
+        });
+        await metadata.stream("ai-response", responseStream);
+
+        // Stream agent log for AI response
+        const agentLogStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(JSON.stringify({
+              iteration,
+              phase: 'ai_response_received',
+              message: `Received AI response (${lastResponse.length} characters)`,
+              timestamp: new Date().toISOString(),
+              details: {
+                responseLength: lastResponse.length,
+                hasToolCalls: aiResult.content?.some((c: { type: string }) => c.type === 'tool_use') || false
+              }
+            }));
+            controller.close();
+          }
+        });
+        await metadata.stream("agent-logs", agentLogStream);
+      }
+      
       // Handle tool calls if present
       let hasToolCalls = false;
-      const currentToolResults: any[] = [];
+      const currentToolResults: Array<{
+        tool: string;
+        command?: string;
+        files?: string[];
+        result: {
+          success?: boolean;
+          [key: string]: unknown;
+        };
+      }> = [];
       
       if (aiResult.content) {
-        const toolResults: any[] = [];
+        const toolResults: Array<{
+          type: string;
+          tool_use_id: string;
+          content: string;
+        }> = [];
         
         for (const content of aiResult.content) {
           if (content.type === 'tool_use') {
             hasToolCalls = true;
-            
+
             if (content.name === 'terminal') {
               logger.log("Executing terminal tool", { command: content.input.command });
-              
+
+              // Stream tool execution start
+              if (metadata) {
+                const toolData = {
+                  id: content.id,
+                  type: 'terminal',
+                  status: 'running',
+                  command: content.input.command,
+                  timestamp: new Date().toISOString()
+                };
+                console.log("Streaming tool execution start:", toolData);
+                const toolStartStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify(toolData));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolStartStream);
+              }
+
               const terminalResult = await terminalTool.handler(sandbox, content.input.command);
               currentToolResults.push({
                 tool: 'terminal',
                 command: content.input.command,
                 result: terminalResult
               });
+
+              // Stream tool execution result
+              if (metadata) {
+                const resultData = {
+                  id: content.id,
+                  type: 'terminal',
+                  status: terminalResult.success ? 'completed' : 'failed',
+                  command: content.input.command,
+                  result: {
+                    success: terminalResult.success,
+                    exitCode: terminalResult.exitCode,
+                    stdout: terminalResult.stdout?.substring(0, 200),
+                    stderr: terminalResult.stderr?.substring(0, 200)
+                  },
+                  timestamp: new Date().toISOString()
+                };
+                console.log("Streaming tool execution result:", resultData);
+                const toolResultStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify(resultData));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolResultStream);
+              }
 
               // Add proper tool result format
               toolResults.push({
@@ -382,7 +536,26 @@ Current Agent State:
 
             } else if (content.name === 'createOrUpdateFiles') {
               logger.log("Executing createOrUpdateFiles tool", { files: Object.keys(content.input.files) });
-              
+
+              // Stream tool execution start
+              if (metadata) {
+                const toolData = {
+                  id: content.id,
+                  type: 'createOrUpdateFiles',
+                  status: 'running',
+                  files: Object.keys(content.input.files),
+                  timestamp: new Date().toISOString()
+                };
+                console.log("Streaming createOrUpdateFiles start:", toolData);
+                const toolStartStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify(toolData));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolStartStream);
+              }
+
               const fileResult = await createOrUpdateFilesTool.handler(sandbox, content.input.files);
               currentToolResults.push({
                 tool: 'createOrUpdateFiles',
@@ -403,6 +576,29 @@ Current Agent State:
                   }));
                   allFiles.push(...fileEntries);
 
+              // Stream tool execution result
+              if (metadata) {
+                const toolResultStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify({
+                      id: content.id,
+                      type: 'createOrUpdateFiles',
+                      status: fileResult.success ? 'completed' : 'failed',
+                      files: Object.keys(content.input.files),
+                      result: {
+                        success: fileResult.success,
+                        totalFiles: fileResult.summary?.total || 0,
+                        successfulFiles: fileResult.summary?.successful || 0,
+                        failedFiles: fileResult.summary?.failed || 0
+                      },
+                      timestamp: new Date().toISOString()
+                    }));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolResultStream);
+              }
+
               // Add proper tool result format
               toolResults.push({
                 type: 'tool_result',
@@ -412,7 +608,26 @@ Current Agent State:
 
             } else if (content.name === 'readFiles') {
               logger.log("Executing readFiles tool", { files: Object.keys(content.input.files) });
-              
+
+              // Stream tool execution start
+              if (metadata) {
+                const toolData = {
+                  id: content.id,
+                  type: 'readFiles',
+                  status: 'running',
+                  files: Object.keys(content.input.files),
+                  timestamp: new Date().toISOString()
+                };
+                console.log("Streaming readFiles start:", toolData);
+                const toolStartStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify(toolData));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolStartStream);
+              }
+
               const readResult = await readFilesTool.handler(sandbox, content.input.files);
               currentToolResults.push({
                 tool: 'readFiles',
@@ -422,12 +637,39 @@ Current Agent State:
 
               // Update agent state with read file contents
               if (readResult.results) {
-                readResult.results.forEach((result: any) => {
+                readResult.results.forEach((result: {
+                  success: boolean;
+                  path: string;
+                  content?: string;
+                }) => {
                   if (result.success && result.content) {
                     agentState.files[result.path] = result.content;
                     logger.log("Updated agent state with read file", { path: result.path, contentLength: result.content.length });
                   }
                 });
+              }
+
+              // Stream tool execution result
+              if (metadata) {
+                const toolResultStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify({
+                      id: content.id,
+                      type: 'readFiles',
+                      status: readResult.success ? 'completed' : 'failed',
+                      files: Object.keys(content.input.files),
+                      result: {
+                        success: readResult.success,
+                        totalFiles: readResult.summary?.total || 0,
+                        successfulFiles: readResult.summary?.successful || 0,
+                        failedFiles: readResult.summary?.failed || 0
+                      },
+                      timestamp: new Date().toISOString()
+                    }));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolResultStream);
               }
 
               // Add proper tool result format
@@ -460,16 +702,77 @@ Current Agent State:
         summaryLength: agentState.summary.length,
         iteration
       });
+
+      // Stream agent log for state update
+      if (metadata) {
+        const agentLogStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(JSON.stringify({
+              iteration,
+              phase: 'state_update',
+              message: `Updated agent state - tracking ${Object.keys(agentState.files).length} files`,
+              timestamp: new Date().toISOString(),
+              details: {
+                filesCount: Object.keys(agentState.files).length,
+                summaryLength: agentState.summary.length,
+                toolResultsCount: currentToolResults.length
+              }
+            }));
+            controller.close();
+          }
+        });
+        await metadata.stream("agent-logs", agentLogStream);
+      }
       
       // Check if we should break the cycle using router
       if (!hasToolCalls && router(summary)) {
         logger.log("Network cycle completed by router decision", { iteration, summary: summary.substring(0, 200) });
+        
+        // Stream agent log for completion
+        if (metadata) {
+          const agentLogStream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(JSON.stringify({
+                iteration,
+                phase: 'completion',
+                message: `Network cycle completed by router decision`,
+                timestamp: new Date().toISOString(),
+                details: {
+                  reason: 'router_decision',
+                  summary: summary.substring(0, 200)
+                }
+              }));
+              controller.close();
+            }
+          });
+          await metadata.stream("agent-logs", agentLogStream);
+        }
         break;
       }
       
       // If no tool calls and we haven't broken, we're likely done
       if (!hasToolCalls) {
         logger.log("Network cycle completed - no more tool calls", { iteration });
+        
+        // Stream agent log for completion
+        if (metadata) {
+          const agentLogStream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(JSON.stringify({
+                iteration,
+                phase: 'completion',
+                message: `Network cycle completed - no more tool calls`,
+                timestamp: new Date().toISOString(),
+                details: {
+                  reason: 'no_tool_calls',
+                  finalIteration: iteration
+                }
+              }));
+              controller.close();
+            }
+          });
+          await metadata.stream("agent-logs", agentLogStream);
+        }
         break;
       }
       
@@ -517,15 +820,50 @@ export const codeAgentTask = task({
   run: async (payload: { request: string; messageId?: string }, { ctx }) => {
     logger.log("Starting code agent task with network lifecycle", { payload, ctx });
 
+    // Start streaming to indicate AI is working
+    if (metadata) {
+      console.log("Starting initial streaming");
+      const textStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue("AI is analyzing your request...\n");
+          controller.close();
+        }
+      });
+      await metadata.stream("ai-response", textStream);
+    }
+
     let sandbox: Sandbox | null = null;
 
     try {
+      // Stream sandbox creation
+      if (metadata) {
+        console.log("Streaming sandbox creation");
+        const sandboxStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue("Creating development environment...\n");
+            controller.close();
+          }
+        });
+        await metadata.stream("ai-response", sandboxStream);
+      }
+
       // Create sandbox with metho-nextjs-test template
       logger.log("Creating sandbox: ");
       sandbox = await getSandbox(process.env.SANDBOX_ID);
-      
+
       const sandboxId = sandbox.sandboxId;
       logger.log("Sandbox created successfully", { sandboxId });
+
+      // Stream sandbox ready
+      if (metadata) {
+        const sandboxReadyStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue("Development environment ready! Starting AI analysis...\n");
+            controller.close();
+          }
+        });
+        await metadata.stream("ai-response", sandboxReadyStream);
+      }
 
       // Get sandbox URL
       const sandboxUrl = getSandboxUrl(sandbox, 3000);
@@ -556,8 +894,21 @@ export const codeAgentTask = task({
         router,
         sandbox,
         payload.request,
-        undefined // initialState - could be passed from payload in future
+        undefined, // initialState - could be passed from payload in future
+        metadata // pass metadata for streaming
       );
+
+      // Stream completion status
+      if (metadata) {
+        console.log("Streaming completion status");
+        const completionStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue("Processing final results and saving to database...\n");
+            controller.close();
+          }
+        });
+        await metadata.stream("ai-response", completionStream);
+      }
 
       await wait.for({ seconds: 2 });
 
@@ -639,6 +990,17 @@ export const codeAgentTask = task({
               assistantMessageId: assistantResponse.id 
             });
 
+            // Stream fragment saving
+            if (metadata) {
+              const fragmentStream = new ReadableStream({
+                start(controller) {
+                  controller.enqueue("Saving generated files and creating preview...\n");
+                  controller.close();
+                }
+              });
+              await metadata.stream("ai-response", fragmentStream);
+            }
+
             // Save fragment to the ASSISTANT message, not the user message
             await saveFragmentToDatabase({
               messageId: assistantResponse.id, // Link fragment to assistant message
@@ -653,6 +1015,17 @@ export const codeAgentTask = task({
               agentStateIncluded: !!networkResult.agentState,
               filesInAgentState: networkResult.agentState ? Object.keys(networkResult.agentState.files).length : 0
             });
+
+            // Stream completion
+            if (metadata) {
+              const finalStream = new ReadableStream({
+                start(controller) {
+                  controller.enqueue("✅ Task completed successfully! Your website is ready.\n");
+                  controller.close();
+                }
+              });
+              await metadata.stream("ai-response", finalStream);
+            }
           }
         } catch (dbError) {
           logger.error("Failed to save fragment to database", { error: dbError, messageId: payload.messageId });

@@ -1,7 +1,7 @@
-import { baseProcedure, protectedProcedure, createTRPCRouter } from "@/trpc/init";
+import {  protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { MessageRole, MessageType } from "@/generated/prisma";
+import { $Enums } from "@prisma/client";
 import { tasks } from "@trigger.dev/sdk/v3";
 
 export const projectRouter = createTRPCRouter({
@@ -89,8 +89,8 @@ export const projectRouter = createTRPCRouter({
             const createdMessage = await prisma.message.create({
                 data: {
                     content: input.message,
-                    role: input.role as MessageRole,
-                    type: input.type as MessageType,
+                    role: input.role as $Enums.MessageRole,
+                    type: input.type as $Enums.MessageType,
                     projectID: createdProject.id,
                 },
             });
@@ -147,8 +147,8 @@ export const projectRouter = createTRPCRouter({
             const createdMessage = await prisma.message.create({
                 data: {
                     content: input.message,
-                    role: input.role as MessageRole,
-                    type: input.type as MessageType,
+                    role: input.role as $Enums.MessageRole,
+                    type: input.type as $Enums.MessageType,
                     projectID: input.projectId,
                 },
             });

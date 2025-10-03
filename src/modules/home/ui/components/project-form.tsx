@@ -2,30 +2,23 @@
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { useTRPC } from "@/trpc/client";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
-import { PROJECT_TEMPLATES } from "../../constants";
-import { Rocket, ArrowRight, Globe, Sparkles } from "lucide-react";
-
-interface ProjectFormProps {
-  className?: string;
-  onProjectCreated?: (projectId: string) => void;
-}
+import { Sparkles } from "lucide-react";
+import { ProjectCreationLoading } from "@/components/project-creation-loading";
 
 // Function to generate project name from prompt
 function generateProjectName(prompt: string): string {
   const words = prompt.trim().split(/\s+/).filter(word => word.length > 2);
-  const meaningfulWords = words.filter(word => 
+  const meaningfulWords = words.filter(word =>
     !['the', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'a', 'an', 'build', 'create', 'make'].includes(word.toLowerCase())
   );
-  
+
   if (meaningfulWords.length === 0) return "My Project";
-  
+
   // Take first 2-3 meaningful words and capitalize them
   const selectedWords = meaningfulWords.slice(0, Math.min(3, meaningfulWords.length));
   return selectedWords
@@ -33,26 +26,26 @@ function generateProjectName(prompt: string): string {
     .join(' ');
 }
 
+interface ProjectFormProps {
+  className?: string;
+  onProjectCreated?: (projectId: string) => void;
+}
+
+
 export default function ProjectForm({ className = "", onProjectCreated }: ProjectFormProps) {
   const [prompt, setPrompt] = useState("");
-  const [selectedTemplate, setSelectedTemplate] = useState<number | null>(null);
+  const [showLoading, setShowLoading] = useState(false);
+  const [createdProjectName, setCreatedProjectName] = useState("");
   const trpc = useTRPC();
   const router = useRouter();
 
   const createProject = useMutation(
     trpc.projects.create.mutationOptions({
       onSuccess: (data) => {
-        if ("taskHandle" in data && data.taskHandle) {
-          toast.success("🚀 Project created! AI is building your website...");
-        } else {
-          toast.success("✨ Project created successfully!");
-        }
-        
-        // Clear form
+        // Clear form immediately
         setPrompt("");
-        setSelectedTemplate(null);
         
-        // Navigate to project page
+        // Navigate to project page directly
         const projectId = data?.project?.id;
         if (projectId) {
           onProjectCreated?.(projectId);
@@ -60,16 +53,11 @@ export default function ProjectForm({ className = "", onProjectCreated }: Projec
         }
       },
       onError: (error) => {
+        setShowLoading(false);
         toast.error(`Failed to create project: ${error.message}`);
       },
     })
   );
-
-  const handleTemplateSelect = (index: number) => {
-    const template = PROJECT_TEMPLATES[index];
-    setSelectedTemplate(index);
-    setPrompt(template.prompt);
-  };
 
   const handleSubmit = () => {
     if (!prompt.trim()) {
@@ -82,6 +70,8 @@ export default function ProjectForm({ className = "", onProjectCreated }: Projec
     }
 
     const projectName = generateProjectName(prompt);
+    setCreatedProjectName(projectName);
+    setShowLoading(true);
 
     createProject.mutate({
       name: projectName,
@@ -92,99 +82,52 @@ export default function ProjectForm({ className = "", onProjectCreated }: Projec
   };
 
   return (
-    <Card className={`w-full max-w-4xl mx-auto shadow-2xl border-0 bg-card/50 backdrop-blur-sm ${className}`}>
-      <CardContent className="p-8 space-y-8">
-        {/* Quick Templates */}
-        <div className="space-y-4">
-          <div className="text-center space-y-2">
-            <h3 className="text-lg font-semibold flex items-center justify-center space-x-2">
-              <Sparkles className="h-5 w-5 text-primary" />
-              <span>Quick Start Templates</span>
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Choose a template to get started quickly, or describe your own project below
-            </p>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {PROJECT_TEMPLATES.slice(0, 8).map((template, index) => (
-              <Button
-                key={index}
-                variant={selectedTemplate === index ? "default" : "outline"}
-                className="h-auto p-4 flex flex-col items-center space-y-2 transition-all duration-200 hover:scale-105"
-                onClick={() => handleTemplateSelect(index)}
-              >
-                <span className="text-2xl">{template.emoji}</span>
-                <span className="text-xs font-medium text-center leading-tight">
-                  {template.title.replace("Build ", "")}
-                </span>
-              </Button>
-            ))}
-          </div>
-        </div>
-
-        {/* Divider */}
-        <div className="relative">
-          <div className="absolute inset-0 flex items-center">
-            <span className="w-full border-t" />
-          </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-card px-2 text-muted-foreground">Or describe your own</span>
-          </div>
-        </div>
-
+    <>
+      {showLoading && (
+        <ProjectCreationLoading 
+          projectName={createdProjectName}
+          onComplete={() => setShowLoading(false)}
+        />
+      )}
+      
+      <div className={`w-full max-w-4xl mx-auto animate-in fade-in-0 slide-in-from-bottom-4 duration-700 ${className}`}>
+      <div className="p-2 sm:p-4">
         {/* Main Prompt Input */}
-        <div className="space-y-4">
-          <div className="relative">
-            <Textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe what you want to build... 
+        <div className="relative group">
+          <Textarea
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              // Submit with Ctrl+Enter or Cmd+Enter
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !createProject.isPending && !showLoading && prompt.trim()) {
+                e.preventDefault();
+                handleSubmit();
+              }
+            }}
+            placeholder="Describe what you want to build...
 
-Examples:
-• A modern portfolio website with dark theme and animations
-• An e-commerce store for handmade jewelry with payment integration
-• A blog platform with user authentication and comments
-• A dashboard for tracking fitness goals with charts"
-              className="min-h-[200px] text-lg resize-none border-2 focus:border-primary/50 transition-colors"
-              maxLength={10000}
-            />
-            <div className="absolute bottom-3 right-3 text-xs text-muted-foreground">
-              {prompt.length}/10,000
-            </div>
-          </div>
+💡 Tip: Press Ctrl+Enter to create instantly"
+            className="min-h-[120px] sm:min-h-[140px] text-base sm:text-lg resize-none border-2 border-border/50 focus:border-primary/70 transition-all duration-300 hover:border-primary/50 focus:shadow-lg focus:shadow-primary/10 bg-background/50 backdrop-blur-sm rounded-xl p-4 sm:p-6 pr-14 sm:pr-16"
+            maxLength={10000}
+            disabled={showLoading}
+          />
 
-          {/* Generated Project Name Preview */}
-          {prompt.trim() && (
-            <div className="flex items-center justify-center space-x-2 text-sm text-muted-foreground bg-muted/50 rounded-lg p-3">
-              <Globe className="h-4 w-4" />
-              <span>Project will be named: </span>
-              <Badge variant="secondary" className="font-medium">
-                {generateProjectName(prompt)}
-              </Badge>
-            </div>
-          )}
+          {/* Floating Action Button inside textarea */}
+          <Button
+            onClick={handleSubmit}
+            disabled={createProject.isPending || !prompt.trim() || showLoading}
+            size="sm"
+            className="absolute bottom-3 sm:bottom-4 right-3 sm:right-4 h-10 w-10 sm:h-12 sm:w-12 rounded-full bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary/70 transition-all duration-300 hover:scale-110 shadow-lg hover:shadow-xl group touch-manipulation"
+          >
+            {createProject.isPending || showLoading ? (
+              <div className="animate-spin rounded-full h-4 w-4 sm:h-5 sm:w-5 border-b-2 border-white"></div>
+            ) : (
+              <Sparkles className="h-4 w-4 sm:h-5 sm:w-5 group-hover:rotate-12 transition-transform duration-300" />
+            )}
+          </Button>
         </div>
-
-        {/* Submit Button */}
-        <Button
-          onClick={handleSubmit}
-          disabled={createProject.isPending || !prompt.trim()}
-          className="w-full h-14 text-lg font-semibold bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary/70 transition-all duration-200 group"
-        >
-          {createProject.isPending ? (
-            <div className="flex items-center space-x-3">
-              <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-              <span>Creating Your Website...</span>
-            </div>
-          ) : (
-            <div className="flex items-center space-x-3">
-              <Rocket className="h-5 w-5 group-hover:animate-pulse" />
-              <span>Build My Website</span>
-              <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
-            </div>
-          )}
-        </Button>
-      </CardContent>
-    </Card>
+      </div>
+      </div>
+    </>
   );
 }

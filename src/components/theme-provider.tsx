@@ -25,15 +25,14 @@ const ThemeProviderContext = React.createContext<ThemeProviderState>(initialStat
 
 export function ThemeProvider({
   children,
-  defaultTheme = "system",
+  defaultTheme = "dark",
   storageKey = "ui-theme",
   ...props
 }: ThemeProviderProps) {
   const [theme, setTheme] = React.useState<Theme>(defaultTheme);
   const [mounted, setMounted] = React.useState(false);
-  const { isLoaded: isUserLoaded } = useUser();
 
-  // Hydrate theme from localStorage after component mounts and user is loaded
+  // Hydrate theme from localStorage after component mounts
   React.useEffect(() => {
     setMounted(true);
     const storedTheme = localStorage?.getItem(storageKey) as Theme;
@@ -42,22 +41,11 @@ export function ThemeProvider({
     }
   }, [storageKey]);
 
-  // Re-apply theme when Clerk authentication state changes
-  React.useEffect(() => {
-    if (!mounted || !isUserLoaded) return;
-    
-    // Re-read theme from localStorage when user authentication state is loaded
-    const storedTheme = localStorage?.getItem(storageKey) as Theme;
-    if (storedTheme && storedTheme !== theme) {
-      setTheme(storedTheme);
-    }
-  }, [isUserLoaded, mounted, storageKey, theme]);
-
+  // Apply theme to DOM
   React.useEffect(() => {
     if (!mounted) return;
     
     const root = window.document.documentElement;
-
     root.classList.remove("light", "dark");
 
     if (theme === "system") {
@@ -65,38 +53,11 @@ export function ThemeProvider({
         .matches
         ? "dark"
         : "light";
-
       root.classList.add(systemTheme);
-      return;
+    } else {
+      root.classList.add(theme);
     }
-
-    root.classList.add(theme);
   }, [theme, mounted]);
-
-  // Force theme reapplication when user authentication completes
-  React.useEffect(() => {
-    if (!mounted || !isUserLoaded) return;
-    
-    // Small delay to ensure DOM is ready after authentication
-    const timeoutId = setTimeout(() => {
-      const root = window.document.documentElement;
-      const currentTheme = localStorage?.getItem(storageKey) as Theme || theme;
-      
-      root.classList.remove("light", "dark");
-      
-      if (currentTheme === "system") {
-        const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
-          .matches
-          ? "dark"
-          : "light";
-        root.classList.add(systemTheme);
-      } else {
-        root.classList.add(currentTheme);
-      }
-    }, 100);
-
-    return () => clearTimeout(timeoutId);
-  }, [isUserLoaded, mounted, storageKey, theme]);
 
   const value = {
     theme,

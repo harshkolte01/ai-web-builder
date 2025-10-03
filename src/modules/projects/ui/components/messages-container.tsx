@@ -5,16 +5,42 @@ import { useTRPC } from "@/trpc/client";
 import { MessageCard } from "@/modules/projects/ui/components/message-card";
 import { MessageForm } from "@/modules/projects/ui/components/message-form";
 import { MessageLoading } from "@/modules/projects/ui/components/message-loading";
+import { StreamingMessage } from "@/modules/projects/ui/components/streaming-message";
 import { useState, useEffect, useRef } from "react";
 
 interface MessagesContainerProps {
   projectId: string;
 }
 
+interface Fragment {
+  id: string;
+  sandboxUrl: string;
+  title: string;
+  files: unknown;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+interface Message {
+  id: string;
+  content: string;
+  role: "USER" | "ASSISTANT";
+  type: "RESULT" | "ERROR";
+  createdAt: Date;
+  updatedAt: Date;
+  projectID: string;
+  fragment?: Fragment | null;
+}
+
+interface QueryData {
+  data: Message[];
+}
+
 export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [lastUserMessageId, setLastUserMessageId] = useState<string | null>(null);
   const [hasInitializedNewProject, setHasInitializedNewProject] = useState(false);
+  const [streamingRunId, setStreamingRunId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -23,13 +49,9 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
     trpc.messages.getMany.queryOptions({ projectId })
   );
 
-  const { data: project } = useSuspenseQuery(
-    trpc.projects.getOne.queryOptions({ id: projectId })
-  );
-
   // Check if this is a newly created project (no messages yet) and start AI generation
   useEffect(() => {
-    if (!hasInitializedNewProject && messages.data && project) {
+    if (!hasInitializedNewProject && messages.data) {
       // If there are no messages or only one USER message (the initial prompt), show AI thinking
       const hasOnlyUserMessage = messages.data.length === 1 && messages.data[0].role === 'USER';
       const hasNoMessages = messages.data.length === 0;
@@ -42,7 +64,7 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
       }
       setHasInitializedNewProject(true);
     }
-  }, [messages.data, project, hasInitializedNewProject]);
+  }, [messages.data, hasInitializedNewProject]);
 
   // Auto scroll to bottom when new messages arrive or AI is generating
   const scrollToBottom = () => {
@@ -57,10 +79,10 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
   useEffect(() => {
     if (isAiGenerating && lastUserMessageId && messages.data) {
       // Check if there's an AI response after the last user message
-      const lastUserMessageIndex = messages.data.findIndex(msg => msg.id === lastUserMessageId);
+      const lastUserMessageIndex = messages.data.findIndex((msg: Message) => msg.id === lastUserMessageId);
       if (lastUserMessageIndex !== -1) {
         // Check if there's an AI message after this user message
-        const hasAiResponse = messages.data.slice(lastUserMessageIndex + 1).some(msg => msg.role === 'ASSISTANT');
+        const hasAiResponse = messages.data.slice(lastUserMessageIndex + 1).some((msg: Message) => msg.role === 'ASSISTANT');
         if (hasAiResponse) {
           setIsAiGenerating(false);
           setLastUserMessageId(null);
@@ -76,7 +98,7 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
     if (isAiGenerating && lastUserMessageId) {
       pollInterval = setInterval(async () => {
         // Use a more targeted approach - fetch fresh data and compare
-        const currentData = queryClient.getQueryData(["messages", "getMany", { projectId }]) as any;
+        const currentData = queryClient.getQueryData(["messages", "getMany", { projectId }]) as QueryData | undefined;
         
         try {
           // Fetch fresh messages data
@@ -86,12 +108,12 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
           
           if (currentData && freshData) {
             // Check if there are new AI messages after the last user message
-            const lastUserMessageIndex = currentData.data?.findIndex((msg: any) => msg.id === lastUserMessageId) ?? -1;
-            const freshLastUserMessageIndex = freshData.data?.findIndex((msg: any) => msg.id === lastUserMessageId) ?? -1;
+            const lastUserMessageIndex = currentData.data?.findIndex((msg: Message) => msg.id === lastUserMessageId) ?? -1;
+            const freshLastUserMessageIndex = freshData.data?.findIndex((msg: Message) => msg.id === lastUserMessageId) ?? -1;
             
             if (lastUserMessageIndex !== -1 && freshLastUserMessageIndex !== -1) {
-              const currentAiMessages = currentData.data?.slice(lastUserMessageIndex + 1).filter((msg: any) => msg.role === 'ASSISTANT') ?? [];
-              const freshAiMessages = freshData.data?.slice(freshLastUserMessageIndex + 1).filter((msg: any) => msg.role === 'ASSISTANT') ?? [];
+              const currentAiMessages = currentData.data?.slice(lastUserMessageIndex + 1).filter((msg: Message) => msg.role === 'ASSISTANT') ?? [];
+              const freshAiMessages = freshData.data?.slice(freshLastUserMessageIndex + 1).filter((msg: Message) => msg.role === 'ASSISTANT') ?? [];
               
               // Only update if there are new AI messages
               if (freshAiMessages.length > currentAiMessages.length) {
@@ -133,49 +155,70 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
     }
   };
 
-  const handleUserMessageCreated = (messageId: string) => {
+  const handleUserMessageCreated = (messageId: string, taskHandle?: string) => {
     // Called when a user message is successfully created
     setLastUserMessageId(messageId);
+    if (taskHandle) {
+      setStreamingRunId(taskHandle);
+    }
+  };
+
+  const handleStreamingComplete = () => {
+    // When streaming is complete, hide thinking animation and refresh messages
+    setIsAiGenerating(false);
+    setStreamingRunId(null);
+    setLastUserMessageId(null);
+    
+    // Refresh messages to get the final AI response
+    queryClient.invalidateQueries({
+      queryKey: ["messages", "getMany", { projectId }]
+    });
   };
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* Project Info Header */}
-      <div className="flex-shrink-0 border-b p-4 bg-gray-50 dark:bg-gray-800">
-        <div className="space-y-2">
-          <h2 className="text-lg font-semibold truncate">
-            {project?.name || "Untitled Project"}
-          </h2>
-          <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-            <span className="font-medium flex-shrink-0">Project ID:</span>
-            <span className="font-mono bg-white dark:bg-gray-700 px-2 py-1 rounded border text-xs truncate min-w-0">
-              {projectId}
-            </span>
-          </div>
-        </div>
-      </div>
-
+    <div className="flex flex-col h-full overflow-hidden bg-background">
       {/* Messages List */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto p-2 sm:p-4 space-y-2 sm:space-y-4">
         {messages.data && messages.data.length > 0 ? (
           <>
-            {messages.data.map((message: any) => (
+            {messages.data.map((message: Message) => (
               <MessageCard key={message.id} message={message} />
             ))}
-            {isAiGenerating && <MessageLoading />}
+            {/* Show thinking animation only when no streaming is active */}
+            {isAiGenerating && !streamingRunId && <MessageLoading />}
+            {/* Show streaming message when available */}
+            {streamingRunId && (
+              <StreamingMessage
+                runId={streamingRunId}
+                onComplete={handleStreamingComplete}
+              />
+            )}
           </>
         ) : (
-          <div className="text-center text-gray-500 py-8">
-            <p>No messages yet. Start a conversation!</p>
-            {isAiGenerating && <MessageLoading className="mt-4" />}
+          <div className="text-center text-muted-foreground py-8 px-4">
+            <div className="max-w-sm mx-auto space-y-2">
+              <p className="text-sm sm:text-base font-medium">Ready to build something amazing?</p>
+              <p className="text-xs sm:text-sm">Start a conversation with the AI to create your website!</p>
+            </div>
+            {/* Show thinking animation only when no streaming is active */}
+            {isAiGenerating && !streamingRunId && <MessageLoading className="mt-4" />}
+            {/* Show streaming message when available */}
+            {streamingRunId && (
+              <StreamingMessage
+                runId={streamingRunId}
+                onComplete={handleStreamingComplete}
+              />
+            )}
           </div>
         )}
         {/* Invisible element to scroll to */}
         <div ref={messagesEndRef} />
+        {/* Extra spacing at bottom to ensure last message is visible */}
+        <div className="h-4 sm:h-6" />
       </div>
 
-      {/* Message Form */}
-      <div className="flex-shrink-0 border-t p-4">
+      {/* Message Form - Fixed at bottom */}
+      <div className="flex-shrink-0 pb-safe">
         <MessageForm
           projectId={projectId}
           onGenerationStart={handleGenerationStart}

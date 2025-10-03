@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent} from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useTRPC } from "@/trpc/client";
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +10,25 @@ import { formatDistanceToNow } from "date-fns";
 import { ExternalLink, Calendar, User, LogIn, AlertTriangle, RefreshCw } from "lucide-react";
 import { useUser, SignInButton } from "@clerk/nextjs";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { handleError, createAuthError, createNetworkError } from "@/lib/error-handler";
+import { handleError} from "@/lib/error-handler";
+
+interface Project {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  userId: string;
+  messages: Array<{
+    role: string;
+    type: string;
+    id: string;
+    createdAt: Date;
+    updatedAt: Date;
+    content: string;
+    projectID: string;
+  }>;
+}
 
 interface ProjectListProps {
   className?: string;
@@ -27,9 +45,17 @@ export default function ProjectList({
   const router = useRouter();
   const { isSignedIn, isLoaded } = useUser();
   
-  const { data: projects, isLoading, error } = useQuery({
+  const { data: projects, isLoading, error, refetch } = useQuery({
     ...trpc.projects.getMany.queryOptions(),
-    enabled: isSignedIn, // Only fetch when user is signed in
+    enabled: isSignedIn && isLoaded, // Wait for both conditions
+    retry: (failureCount, error) => {
+      // Don't retry on auth errors
+      if (error?.message?.includes('UNAUTHORIZED')) {
+        return false;
+      }
+      return failureCount < 3;
+    },
+    staleTime: 1000 * 60 * 5, // 5 minutes
   });
 
   // Show loading while Clerk is loading
@@ -39,14 +65,21 @@ export default function ProjectList({
         {showHeader && (
           <h2 className="text-2xl font-semibold">Your Projects</h2>
         )}
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           {[...Array(3)].map((_, i) => (
-            <Card key={i} className="animate-pulse">
+            <Card key={i} className="animate-pulse border-border/30">
               <CardContent className="p-6">
-                <div className="space-y-3">
-                  <div className="h-4 bg-muted rounded w-3/4"></div>
-                  <div className="h-3 bg-muted rounded w-1/2"></div>
-                  <div className="h-3 bg-muted rounded w-1/4"></div>
+                <div className="space-y-4">
+                  <div className="flex items-center space-x-3">
+                    <div className="h-4 bg-muted rounded-lg w-3/4 shimmer-loading"></div>
+                    <div className="h-3 w-3 bg-muted rounded"></div>
+                  </div>
+                  <div className="flex items-center space-x-4">
+                    <div className="h-3 bg-muted rounded w-1/3 shimmer-loading"></div>
+                    <div className="h-3 bg-muted rounded w-1/4 shimmer-loading"></div>
+                    <div className="h-5 bg-muted rounded-full w-16 shimmer-loading"></div>
+                  </div>
+                  <div className="h-3 bg-muted rounded w-2/3 shimmer-loading"></div>
                 </div>
               </CardContent>
             </Card>
@@ -88,14 +121,21 @@ export default function ProjectList({
         {showHeader && (
           <h2 className="text-2xl font-semibold">Your Projects</h2>
         )}
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           {[...Array(3)].map((_, i) => (
-            <Card key={i} className="animate-pulse">
+            <Card key={i} className="animate-pulse border-border/30">
               <CardContent className="p-6">
-                <div className="space-y-3">
-                  <div className="h-4 bg-muted rounded w-3/4"></div>
-                  <div className="h-3 bg-muted rounded w-1/2"></div>
-                  <div className="h-3 bg-muted rounded w-1/4"></div>
+                <div className="space-y-4">
+                  <div className="flex items-center space-x-3">
+                    <div className="h-4 bg-muted rounded-lg w-3/4 shimmer-loading"></div>
+                    <div className="h-3 w-3 bg-muted rounded"></div>
+                  </div>
+                  <div className="flex items-center space-x-4">
+                    <div className="h-3 bg-muted rounded w-1/3 shimmer-loading"></div>
+                    <div className="h-3 bg-muted rounded w-1/4 shimmer-loading"></div>
+                    <div className="h-5 bg-muted rounded-full w-16 shimmer-loading"></div>
+                  </div>
+                  <div className="h-3 bg-muted rounded w-2/3 shimmer-loading"></div>
                 </div>
               </CardContent>
             </Card>
@@ -191,7 +231,7 @@ export default function ProjectList({
     );
   }
 
-  const displayProjects = maxItems ? projects.slice(0, maxItems) : projects;
+  const displayProjects = maxItems && projects ? projects.slice(0, maxItems) : projects || [];
 
   return (
     <ErrorBoundary>
@@ -205,11 +245,15 @@ export default function ProjectList({
           </div>
         )}
         
-        <div className="grid gap-4">
-          {displayProjects.map((project: any) => (
+        <div className="grid gap-5">
+          {displayProjects.map((project: Project, index: number) => (
             <Card
               key={project.id}
-              className="hover:shadow-md transition-shadow cursor-pointer group"
+              className="hover:shadow-lg hover:shadow-primary/5 transition-all duration-300 cursor-pointer group hover:-translate-y-1 border-border/50 hover:border-primary/20"
+              style={{
+                animationDelay: `${index * 100}ms`,
+                animation: 'fadeInUp 0.5s ease-out forwards'
+              }}
               onClick={() => {
                 try {
                   router.push(`/projects/${project.id}`);
@@ -222,18 +266,18 @@ export default function ProjectList({
             >
               <CardContent className="p-6">
                 <div className="flex items-start justify-between">
-                  <div className="flex-1 space-y-2">
+                  <div className="flex-1 space-y-3">
                     <div className="flex items-center space-x-2">
-                      <h3 className="font-semibold text-lg group-hover:text-primary transition-colors">
+                      <h3 className="font-semibold text-lg group-hover:text-primary transition-colors duration-200">
                         {project.name}
                       </h3>
-                      <ExternalLink className="h-4 w-4 opacity-0 group-hover:opacity-100 transition-opacity" />
+                      <ExternalLink className="h-4 w-4 opacity-0 group-hover:opacity-100 transition-all duration-200 transform group-hover:translate-x-0.5" />
                     </div>
                     
-                    <div className="flex items-center space-x-4 text-sm text-muted-foreground">
+                    <div className="flex items-center space-x-4 text-sm text-muted-foreground group-hover:text-foreground/70 transition-colors duration-200">
                       <div className="flex items-center space-x-1">
                         <User className="h-3 w-3" />
-                        <span>ID: {project.id}</span>
+                        <span>ID: {project.id.slice(0, 8)}...</span>
                       </div>
                       {project.createdAt && (
                         <div className="flex items-center space-x-1">
@@ -243,10 +287,13 @@ export default function ProjectList({
                           </span>
                         </div>
                       )}
+                      <Badge variant="secondary" className="text-xs bg-muted/50 group-hover:bg-primary/10 group-hover:text-primary transition-colors duration-200">
+                        {project.messages?.length || 0} messages
+                      </Badge>
                     </div>
 
                     {project.description && (
-                      <p className="text-sm text-muted-foreground line-clamp-2">
+                      <p className="text-sm text-muted-foreground line-clamp-2 group-hover:text-foreground/80 transition-colors duration-200">
                         {project.description}
                       </p>
                     )}
@@ -255,7 +302,7 @@ export default function ProjectList({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-2 group-hover:translate-x-0 hover:bg-primary/10 hover:text-primary hover:scale-105 active:scale-95"
                     onClick={(e) => {
                       e.stopPropagation();
                       try {
@@ -268,6 +315,7 @@ export default function ProjectList({
                     }}
                   >
                     Open
+                    <ExternalLink className="h-3 w-3 ml-1 transition-transform duration-200 group-hover:translate-x-0.5" />
                   </Button>
                 </div>
               </CardContent>

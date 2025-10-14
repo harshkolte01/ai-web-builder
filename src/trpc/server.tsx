@@ -22,14 +22,16 @@ export const caller = cache(async () => {
     const authResult = await auth();
     const context = {
       userId: authResult?.userId || null,
-      auth: authResult
+      auth: authResult,
+      headers: undefined
     };
     return appRouter.createCaller(context);
   } catch (error) {
     console.warn('Auth context not available for server caller:', error);
     const context = {
       userId: null,
-      auth: null
+      auth: null,
+      headers: undefined
     };
     return appRouter.createCaller(context);
   }

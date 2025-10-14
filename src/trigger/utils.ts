@@ -107,7 +107,16 @@ export async function saveFragmentToDatabase(data: {
   sandboxUrl: string;
   title: string;
   files: Array<{path: string, content: string}>;
-  agentState?: {summary: string, files: {[path: string]: string}};
+  agentState?: {
+    summary: string,
+    files: {[path: string]: string},
+    projectStructure?: {
+      allFiles: Record<string, string>;
+      dependencies: Record<string, string>;
+      configs: Record<string, any>;
+      fileTree: string[];
+    }
+  };
 }): Promise<any> {
   try {
     // Validate input data before saving
@@ -130,14 +139,27 @@ export async function saveFragmentToDatabase(data: {
       throw new Error("No files with valid content found");
     }
 
-    // Prepare fragment data with optional agent state
+    // Prepare fragment data with optional agent state and project structure
     const fragmentData = {
       messageID: data.messageId,
       sandboxUrl: data.sandboxUrl,
       title: data.title,
       files: {
         files: validFiles, // Only save files with valid content
-        ...(data.agentState && { agentState: data.agentState }) // Include agent state if provided
+        ...(data.agentState && {
+          agentState: {
+            summary: data.agentState.summary,
+            files: data.agentState.files,
+            ...(data.agentState.projectStructure && {
+              projectStructure: {
+                allFiles: data.agentState.projectStructure.allFiles,
+                dependencies: data.agentState.projectStructure.dependencies,
+                configs: data.agentState.projectStructure.configs,
+                fileTree: data.agentState.projectStructure.fileTree
+              }
+            })
+          }
+        }) // Include agent state with project structure if provided
       }
     };
 
@@ -204,5 +226,105 @@ export async function updateFragment(messageId: string, data: {
   } catch (error) {
     console.error("Error updating fragment in database:", error);
     throw new Error(`Failed to update fragment in database: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
+}
+
+/**
+ * Scan complete project structure in E2B sandbox
+ */
+export async function scanProjectStructure(sandbox: Sandbox): Promise<{
+  projectFiles: Record<string, string>;
+  dependencies: Record<string, string>;
+  configs: Record<string, any>;
+  structure: string[];
+}> {
+  try {
+    console.log("Starting project structure scan...");
+    
+    // 1. Get complete file structure (more comprehensive scan)
+    const structureResult = await sandbox.commands.run(
+      `find /home/user -type f -not -path "*/node_modules/*" -not -path "*/.next/*" -not -path "*/.git/*" -not -path "*/.*" | head -500`
+    );
+    
+    const structure = structureResult.stdout.split('\n').filter(f => f.trim());
+    console.log(`Found ${structure.length} files in project structure`);
+    console.log("First 10 files:", structure.slice(0, 10));
+    
+    // 2. Read key configuration files
+    const configFiles = [
+      'package.json',
+      'next.config.js',
+      'next.config.ts',
+      'tsconfig.json',
+      'tailwind.config.js',
+      'tailwind.config.ts'
+    ];
+    
+    const configs: Record<string, any> = {};
+    const projectFiles: Record<string, string> = {};
+    
+    // Read config files
+    for (const configFile of configFiles) {
+      try {
+        const content = await sandbox.files.read(`/home/user/${configFile}`);
+        configs[configFile] = configFile.endsWith('.json') ? JSON.parse(content) : content;
+        projectFiles[configFile] = content;
+        console.log(`Read config file: ${configFile}`);
+      } catch (error) {
+        // File doesn't exist, skip
+        console.log(`Config file not found: ${configFile}`);
+      }
+    }
+    
+    // 3. Read ALL files from the structure (not just important paths)
+    console.log("Reading file contents for all discovered files...");
+    let readCount = 0;
+    
+    for (const filePath of structure) {
+      try {
+        const relativePath = filePath.replace('/home/user/', '');
+        
+        // Skip binary files and very large files
+        const skipExtensions = ['.png', '.jpg', '.jpeg', '.gif', '.ico', '.svg', '.woff', '.woff2', '.ttf', '.eot'];
+        const shouldSkip = skipExtensions.some(ext => filePath.toLowerCase().endsWith(ext));
+        
+        if (!shouldSkip && readCount < 100) { // Limit to prevent timeout
+          const content = await sandbox.files.read(filePath);
+          projectFiles[relativePath] = content;
+          readCount++;
+          
+          if (readCount % 10 === 0) {
+            console.log(`Read ${readCount} files so far...`);
+          }
+        }
+      } catch (error) {
+        // Skip files that can't be read
+        console.log(`Could not read file: ${filePath}`);
+      }
+    }
+    
+    console.log(`Successfully read ${readCount} files`);
+    
+    // 4. Extract dependencies from package.json
+    const dependencies = configs['package.json']?.dependencies || {};
+    const devDependencies = configs['package.json']?.devDependencies || {};
+    
+    console.log(`Project scan completed: ${Object.keys(projectFiles).length} files, ${Object.keys(dependencies).length + Object.keys(devDependencies).length} dependencies`);
+    
+    return {
+      projectFiles,
+      dependencies: { ...dependencies, ...devDependencies },
+      configs,
+      structure
+    };
+    
+  } catch (error) {
+    console.error("Error scanning project structure:", error);
+    return {
+      projectFiles: {},
+      dependencies: {},
+      configs: {},
+      structure: []
+    };
   }
 }

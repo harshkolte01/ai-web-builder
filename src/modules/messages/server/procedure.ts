@@ -52,11 +52,18 @@ export const messageRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            // Verify project exists and belongs to the user
+            // Verify project exists and belongs to the user, and get existing files
             const project = await prisma.project.findUnique({
                 where: {
                     id: input.projectId,
                     userId: ctx.userId, // Ensure user can only create messages in their own projects
+                },
+                include: {
+                    messages: {
+                        include: { fragment: true },
+                        orderBy: { createdAt: 'desc' },
+                        take: 1 // Get latest message with fragment
+                    }
                 }
             });
 
@@ -73,14 +80,35 @@ export const messageRouter = createTRPCRouter({
                 },
             });
             
-            // Trigger the code agent task for web creation
+            // Extract existing files from latest fragment
+            const latestFragment = project.messages[0]?.fragment;
+            const existingFiles = latestFragment?.files &&
+                typeof latestFragment.files === 'object' &&
+                latestFragment.files !== null &&
+                'files' in latestFragment.files
+                ? (latestFragment.files as { files: Array<{path: string, content: string}> }).files
+                : [];
+            
+            console.log("Found existing project files:", {
+                projectId: input.projectId,
+                existingFilesCount: existingFiles.length,
+                hasFragment: !!latestFragment
+            });
+            
+            // Trigger the code agent task for web creation with project context
             try {
                 const handle = await tasks.trigger("code-agent", {
                     request: input.value,
-                    messageId: createdMessage.id
+                    messageId: createdMessage.id,
+                    projectId: input.projectId,
+                    existingFiles: existingFiles
                 });
                 
-                console.log("Triggered code agent task:", handle.id);
+                console.log("Triggered code agent task with context:", {
+                    taskId: handle.id,
+                    projectId: input.projectId,
+                    existingFilesCount: existingFiles.length
+                });
                 
                 return {
                     ...createdMessage,

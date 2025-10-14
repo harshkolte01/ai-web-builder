@@ -3,7 +3,7 @@
 import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { MessageCard } from "@/modules/projects/ui/components/message-card";
-import { MessageForm } from "@/modules/projects/ui/components/message-form";
+import { EnhancedMessageForm } from "@/modules/projects/ui/components/enhanced-message-form";
 import { MessageLoading } from "@/modules/projects/ui/components/message-loading";
 import { StreamingMessage } from "@/modules/projects/ui/components/streaming-message";
 import { useState, useEffect, useRef } from "react";
@@ -219,7 +219,7 @@ export const MessagesContainer = ({ projectId }: MessagesContainerProps) => {
 
       {/* Message Form - Fixed at bottom */}
       <div className="flex-shrink-0 pb-safe">
-        <MessageForm
+        <EnhancedMessageForm
           projectId={projectId}
           onGenerationStart={handleGenerationStart}
           onGenerationEnd={handleGenerationEnd}

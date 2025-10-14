@@ -30,8 +30,15 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previousFragmentId = useRef<string | null>(null);
 
-  // Parse files from JSON if needed
+  // Parse files and project structure from JSON if needed
   let parsedFiles: Record<string, string> = {};
+  let projectStructure: {
+    allFiles: Record<string, string>;
+    dependencies: Record<string, string>;
+    configs: Record<string, any>;
+    fileTree: string[];
+  } | null = null;
+  
   try {
     console.log('Fragment files raw:', fragment.files);
     console.log('Fragment files type:', typeof fragment.files);
@@ -46,7 +53,16 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
       }
       
       console.log('Fragment data after parsing:', fragmentData);
-      console.log('Is fragmentData array?', Array.isArray(fragmentData));
+      
+      // Extract project structure if available
+      if (fragmentData?.agentState?.projectStructure) {
+        projectStructure = fragmentData.agentState.projectStructure;
+        console.log('Found project structure:', {
+          allFiles: Object.keys(projectStructure?.allFiles || {}).length,
+          dependencies: Object.keys(projectStructure?.dependencies || {}).length,
+          fileTree: projectStructure?.fileTree?.length || 0
+        });
+      }
       
       // Check if the data has a 'files' property (nested structure)
       if (fragmentData && fragmentData.files) {
@@ -79,14 +95,22 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
       }
       
       console.log('Final parsed files:', parsedFiles);
+      console.log('Project structure available:', !!projectStructure);
     }
   } catch (error) {
     console.error('Error parsing fragment files:', error);
     parsedFiles = {};
   }
 
+  // Combine AI-generated files with project structure files for complete view
+  const allProjectFiles = projectStructure ? {
+    ...projectStructure.allFiles,
+    ...parsedFiles // AI-generated files take precedence
+  } : parsedFiles;
+
   const fileCount = Object.keys(parsedFiles).length;
-  const files = parsedFiles;
+  const totalProjectFiles = Object.keys(allProjectFiles).length;
+  const files = allProjectFiles; // Show complete file structure
 
   // Prevent unnecessary iframe reloads when fragment data hasn't changed
   useEffect(() => {
@@ -136,8 +160,13 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
               {fragment.title}
             </span>
             <Badge variant="secondary" className="text-xs flex-shrink-0">
-              {fileCount} files
+              {fileCount} generated
             </Badge>
+            {totalProjectFiles > fileCount && (
+              <Badge variant="outline" className="text-xs flex-shrink-0">
+                {totalProjectFiles} total
+              </Badge>
+            )}
           </div>
           <div className="flex gap-2 flex-shrink-0 w-full sm:w-auto">
             <Hint hint="Open in new tab">
@@ -184,7 +213,7 @@ export const FragmentPreview = memo(({ fragment, compact = false, isActive = tru
                   <Code className="h-3 w-3 sm:h-4 sm:w-4" />
                   <span className="hidden xs:inline">Files</span>
                   <span className="ml-1 text-xs bg-primary/10 text-primary px-1 sm:px-1.5 py-0.5 rounded-full font-medium">
-                    {fileCount}
+                    {totalProjectFiles}
                   </span>
                 </TabsTrigger>
                 <TabsTrigger

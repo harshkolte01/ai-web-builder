@@ -17,9 +17,24 @@ export const StreamingMessage = ({ runId, onComplete, className }: StreamingMess
   // Get the public access token from environment
   const publicAccessToken = process.env.NEXT_PUBLIC_TRIGGER_PUBLIC_TOKEN;
 
+  // Check if token is expired (basic JWT expiration check)
+  const isTokenExpired = () => {
+    if (!publicAccessToken) return true;
+    
+    try {
+      const payload = JSON.parse(atob(publicAccessToken.split('.')[1]));
+      const currentTime = Math.floor(Date.now() / 1000);
+      return payload.exp < currentTime;
+    } catch {
+      return true; // If we can't parse the token, assume it's invalid
+    }
+  };
+
+  const tokenValid = Boolean(publicAccessToken && !isTokenExpired());
+
   const { run, streams } = useRealtimeRunWithStreams(runId, {
     accessToken: publicAccessToken,
-    enabled: !!publicAccessToken, // Only enable if token is available
+    enabled: tokenValid, // Only enable if token is available and valid
   });
 
   // Handle streaming text accumulation
@@ -40,8 +55,8 @@ export const StreamingMessage = ({ runId, onComplete, className }: StreamingMess
     }
   }, [run?.status, isComplete, onComplete, accumulatedText]);
 
-  // If no token available, fallback to thinking animation
-  if (!publicAccessToken) {
+  // If no token available or token expired, fallback to thinking animation
+  if (!tokenValid) {
     return (
       <div className={`mb-4 sm:mb-6 px-2 sm:px-4 ${className}`}>
         <div className="flex items-center gap-2 sm:gap-3 w-full">
@@ -51,7 +66,7 @@ export const StreamingMessage = ({ runId, onComplete, className }: StreamingMess
           </Avatar>
           <div className="flex items-center gap-1 flex-1 min-w-0">
             <span className="text-sm sm:text-base text-muted-foreground font-medium">
-              AI is working...
+              {!publicAccessToken ? "AI is working..." : "AI is working... (streaming unavailable)"}
             </span>
           </div>
         </div>

@@ -19,8 +19,28 @@ model Project {
   userId String // Clerk user ID
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  
+  // Project state tracking
+  currentVersion String @default("1.0.0") @map("current_version")
+  totalUpdates Int @default(0) @map("total_updates")
+  lastSandboxId String? @map("last_sandbox_id")
+
+  // Persistent sandbox management
+  sandboxUrl String? @map("sandbox_url")
+  sandboxStatus String @default("inactive") @map("sandbox_status") // active, inactive, expired, error
+  lastSandboxCheck DateTime? @map("last_sandbox_check")
+  sandboxCreatedAt DateTime? @map("sandbox_created_at")
+  
+  // Complete project state persistence
+  projectState Json? @map("project_state") // Complete file structure
+  lastStateHash String? @map("last_state_hash") // For change detection
+  themeConfig Json? @map("theme_config") // Theme and styling preferences
 
   messages Message[]
+  
+  @@index([userId, updatedAt(sort: Desc)], map: "Project_userId_updatedAt_idx")
+  @@index([lastSandboxId], map: "Project_lastSandboxId_idx")
+  @@index([sandboxStatus], map: "Project_sandboxStatus_idx")
 }
 
 enum MessageRole {
@@ -57,5 +77,15 @@ model Fragment {
   files Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  
+  // Project state tracking
+  projectState Json? @map("project_state")
+  diffPatches Json? @map("diff_patches")
+  version String @default("1.0.0")
+  sandboxId String? @map("sandbox_id")
+  
+  @@index([projectState], map: "Fragment_project_state_idx", type: Gin)
+  @@index([version], map: "Fragment_version_idx")
+  @@index([sandboxId], map: "Fragment_sandbox_id_idx")
 }
 

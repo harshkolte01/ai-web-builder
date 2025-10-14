@@ -99,10 +99,15 @@ export const projectRouter = createTRPCRouter({
             try {
                 const handle = await tasks.trigger("code-agent", {
                     request: input.message,
-                    messageId: createdMessage.id
+                    messageId: createdMessage.id,
+                    projectId: createdProject.id,
+                    existingFiles: [] // New project has no existing files
                 });
                 
-                console.log("Triggered code agent task:", handle.id);
+                console.log("Triggered code agent task for new project:", {
+                    taskId: handle.id,
+                    projectId: createdProject.id
+                });
                 
                 return {
                     project: createdProject,
@@ -131,11 +136,18 @@ export const projectRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            // Verify project exists and belongs to the user
+            // Verify project exists and belongs to the user, and get existing files
             const project = await prisma.project.findUnique({
                 where: {
                     id: input.projectId,
                     userId: ctx.userId, // Ensure user can only add messages to their own projects
+                },
+                include: {
+                    messages: {
+                        include: { fragment: true },
+                        orderBy: { createdAt: 'desc' },
+                        take: 1 // Get latest message with fragment
+                    }
                 }
             });
 
@@ -153,14 +165,78 @@ export const projectRouter = createTRPCRouter({
                 },
             });
             
-            // Trigger the code agent task for web creation
+            // Extract existing files from latest fragment with better error handling
+            const latestFragment = project.messages[0]?.fragment;
+            let existingFiles: Array<{path: string, content: string}> = [];
+            
+            if (latestFragment?.files) {
+                try {
+                    // Handle different possible file structures
+                    const filesData = latestFragment.files;
+                    
+                    if (Array.isArray(filesData)) {
+                        // Direct array of files
+                        existingFiles = filesData
+                            .filter((f): f is {path: string, content: string} =>
+                                f !== null &&
+                                typeof f === 'object' &&
+                                'path' in f &&
+                                'content' in f &&
+                                typeof f.path === 'string' &&
+                                typeof f.content === 'string'
+                            );
+                    } else if (typeof filesData === 'object' && filesData !== null) {
+                        // Check for nested structure
+                        if ('files' in filesData && Array.isArray(filesData.files)) {
+                            existingFiles = filesData.files
+                                .filter((f): f is {path: string, content: string} =>
+                                    f !== null &&
+                                    typeof f === 'object' &&
+                                    'path' in f &&
+                                    'content' in f &&
+                                    typeof f.path === 'string' &&
+                                    typeof f.content === 'string'
+                                );
+                        } else if ('data' in filesData && Array.isArray(filesData.data)) {
+                            existingFiles = filesData.data
+                                .filter((f): f is {path: string, content: string} =>
+                                    f !== null &&
+                                    typeof f === 'object' &&
+                                    'path' in f &&
+                                    'content' in f &&
+                                    typeof f.path === 'string' &&
+                                    typeof f.content === 'string'
+                                );
+                        }
+                    }
+                } catch (error) {
+                    console.error("Error extracting existing files:", error);
+                    existingFiles = [];
+                }
+            }
+            
+            console.log("Found existing project files for addMessage:", {
+                projectId: input.projectId,
+                existingFilesCount: existingFiles.length,
+                hasFragment: !!latestFragment,
+                fragmentStructure: latestFragment?.files ? Object.keys(latestFragment.files) : 'none',
+                isSmartUpdate: input.message.startsWith('[SMART_UPDATE]')
+            });
+            
+            // Trigger the code agent task for web creation with project context
             try {
                 const handle = await tasks.trigger("code-agent", {
                     request: input.message,
-                    messageId: createdMessage.id
+                    messageId: createdMessage.id,
+                    projectId: input.projectId,
+                    existingFiles: existingFiles
                 });
                 
-                console.log("Triggered code agent task:", handle.id);
+                console.log("Triggered code agent task with context for addMessage:", {
+                    taskId: handle.id,
+                    projectId: input.projectId,
+                    existingFilesCount: existingFiles.length
+                });
                 
                 return {
                     ...createdMessage,

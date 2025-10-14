@@ -1,12 +1,21 @@
 import { logger, task, wait, metadata } from "@trigger.dev/sdk/v3";
 import { Sandbox } from "@e2b/code-interpreter";
-import { getSandbox, getSandboxUrl, lastAssistantTextMessageContent, saveFragmentToDatabase } from "@/trigger/utils";
+import { getSandbox, getSandboxUrl, lastAssistantTextMessageContent, saveFragmentToDatabase, scanProjectStructure } from "@/trigger/utils";
 import { PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
+import { createProjectStateManager } from "@/lib/project-state-manager";
+import { createDiffEngine } from "@/lib/diff-engine";
+import { PersistentSandboxManager, type ProjectFile } from "@/lib/persistent-sandbox-manager";
 
 interface AgentState {
   summary: string;
   files: {[path: string]: string};
+  projectStructure?: {
+    allFiles: Record<string, string>;
+    dependencies: Record<string, string>;
+    configs: Record<string, any>;
+    fileTree: string[];
+  };
 }
 
 interface MetadataStream {
@@ -95,10 +104,64 @@ export const createOrUpdateFilesTool = {
     }> = [];
 
     try {
-      logger.log("Creating/updating files", { fileCount: Object.keys(files).length });
+      // Critical validation to prevent massive file creation bug
+      const fileEntries = Object.entries(files);
+      const fileCount = fileEntries.length;
+      
+      // Emergency brake: prevent creating more than 50 files at once
+      if (fileCount > 50) {
+        logger.error("EMERGENCY BRAKE: Attempted to create too many files", {
+          fileCount,
+          firstFewKeys: Object.keys(files).slice(0, 10),
+          suspectedDataCorruption: true
+        });
+        
+        return {
+          success: false,
+          error: `Emergency brake activated: Attempted to create ${fileCount} files. This suggests data corruption. Maximum allowed: 50 files.`,
+          results: [],
+          summary: {
+            total: 0,
+            successful: 0,
+            failed: fileCount
+          }
+        };
+      }
+      
+      // Validate file paths to prevent character-by-character file creation
+      const invalidPaths = fileEntries.filter(([path]) => {
+        // Check if path looks like a character index (numeric string)
+        return /^\d+$/.test(path) || path.length < 2 || !path.includes('/') && !path.includes('.');
+      });
+      
+      if (invalidPaths.length > 5) {
+        logger.error("VALIDATION FAILED: Detected suspicious file paths", {
+          invalidPathCount: invalidPaths.length,
+          totalPaths: fileCount,
+          suspiciousPaths: invalidPaths.slice(0, 10).map(([path]) => path),
+          dataCorruptionLikely: true
+        });
+        
+        return {
+          success: false,
+          error: `Validation failed: Detected ${invalidPaths.length} suspicious file paths that look like character indices. This suggests data corruption.`,
+          results: [],
+          summary: {
+            total: 0,
+            successful: 0,
+            failed: fileCount
+          }
+        };
+      }
+      
+      logger.log("Creating/updating files", {
+        fileCount,
+        filePaths: Object.keys(files).slice(0, 10), // Log first 10 paths for debugging
+        validationPassed: true
+      });
       
       // Process each file
-      for (const [filePath, content] of Object.entries(files)) {
+      for (const [filePath, content] of fileEntries) {
         try {
           // Write file to sandbox
           await sandbox.files.write(filePath, content);
@@ -247,6 +310,66 @@ export const readFilesTool = {
   }
 };
 
+// List Directory tool definition for scanning sandbox file structure
+export const listDirectoryTool = {
+  name: "listDirectory",
+  description: "List files and directories in sandbox with recursive option",
+  parameters: {
+    type: "object",
+    properties: {
+      path: {
+        type: "string",
+        description: "Directory path to list (default: /home/user)"
+      },
+      recursive: {
+        type: "boolean",
+        description: "Whether to list recursively (default: false)"
+      },
+      includeHidden: {
+        type: "boolean",
+        description: "Include hidden files/directories (default: false)"
+      }
+    }
+  },
+  handler: async (sandbox: Sandbox, path: string = "/home/user", recursive: boolean = false, includeHidden: boolean = false) => {
+    try {
+      logger.log("Executing listDirectory tool", { path, recursive, includeHidden });
+      
+      const command = recursive
+        ? `find ${path} -type f ${includeHidden ? '' : '-not -path "*/.*"'} | head -1000`
+        : `ls -la ${path}`;
+      
+      const result = await sandbox.commands.run(command);
+      
+      logger.log("Directory listing completed", {
+        path,
+        success: result.exitCode === 0,
+        fileCount: result.stdout.split('\n').filter(f => f.trim()).length
+      });
+      
+      return {
+        success: result.exitCode === 0,
+        files: result.stdout.split('\n').filter(f => f.trim()),
+        path,
+        recursive,
+        command,
+        stdout: result.stdout,
+        stderr: result.stderr
+      };
+    } catch (error) {
+      console.error(`Directory listing failed for path: ${path}\nError: ${error instanceof Error ? error.message : "Unknown error"}`);
+      
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+        path,
+        recursive,
+        files: []
+      };
+    }
+  }
+};
+
 // Network function for managing agent lifecycle with max iterations
 const network = async (
   name: string,
@@ -256,7 +379,8 @@ const network = async (
   sandbox: Sandbox,
   initialRequest: string,
   initialState?: AgentState,
-  metadata?: MetadataStream
+  metadata?: MetadataStream,
+  isSmartUpdateMode?: boolean
 ) => {
   const agentState: AgentState = initialState || {
     summary: `Task: ${initialRequest}`,
@@ -317,13 +441,94 @@ If you need to run any terminal commands, create/update files, or read existing 
     }
 
     try {
-      // Update system prompt with current agent state context
+      // Enhanced system prompt with smart update detection
+      const hasExistingFiles = Object.keys(agentState.files).length > 0;
+      const isProjectUpdate = agentState.summary.includes('Project Context:');
+      const isSmartUpdate = agentState.summary.includes('Smart Update Task:') || isSmartUpdateMode || false;
+      
       const systemPromptWithState = `${PROMPT}
+
+🚨 CRITICAL FILE HANDLING RULES (ALWAYS FOLLOW):
+1. When using createOrUpdateFiles tool, ALWAYS pass an object with:
+   - Keys: Valid file paths (e.g., "app/layout.tsx", "components/navbar.tsx")
+   - Values: Complete file content as strings
+2. NEVER pass arrays, character indices, or malformed data
+3. Maximum 20 files per createOrUpdateFiles call
+4. Each file path must contain "/" or "." to be valid
+5. File paths should NOT be numeric strings like "0", "1", "2"
+
+${isSmartUpdate ? `
+⚡ SMART UPDATE MODE - CRITICAL INSTRUCTIONS:
+This is a TARGETED update to an existing project. You MUST make MINIMAL, PRECISE changes ONLY.
+
+🚨 MANDATORY SMART UPDATE RULES:
+1. ALWAYS use readFiles tool FIRST to examine ALL current file contents
+2. Make ONLY the changes directly related to the user's request
+3. PRESERVE all existing functionality, styling, and structure
+4. DO NOT regenerate entire files - make surgical edits only
+5. Use createOrUpdateFiles tool to update ONLY the files that need changes (MAX 10 files)
+6. Maintain consistency with existing code patterns and naming conventions
+7. Keep the same file structure unless explicitly requested to change it
+8. DO NOT create new projects or start from scratch
+9. RESPECT existing component structure and imports
+
+🔧 MANDATORY SMART UPDATE WORKFLOW:
+1. Use readFiles tool to read ALL existing project files first
+2. Analyze the current implementation thoroughly
+3. Identify the minimal changes needed for the user's request
+4. Apply targeted modifications while preserving everything else
+5. Only modify files that directly relate to the requested changes
+6. Test that changes work with existing code structure
+
+⚠️ WARNING: If you create a new project instead of updating the existing one, you have FAILED the task!
+
+📝 SMART UPDATE EXAMPLE:
+If user wants to "add a dark mode toggle to navbar":
+1. Read existing navbar file: readFiles({"components/navbar.tsx": true})
+2. Modify ONLY the navbar: createOrUpdateFiles({"components/navbar.tsx": "updated content"})
+3. Do NOT create new files unless absolutely necessary
+` : isProjectUpdate ? `
+🔄 PROJECT UPDATE MODE:
+This is an update to an existing project. You have access to the current implementation files.
+IMPORTANT: Read and understand the existing code before making changes. Use the readFiles tool to examine current files if needed.
+Limit file creation to maximum 20 files per operation.
+` : `
+🆕 NEW PROJECT MODE:
+You are creating a new project. Limit initial file creation to maximum 15 files.
+Focus on core functionality first, then iterate if needed.
+`}
+
+COMPLETE PROJECT CONTEXT:
+${agentState.projectStructure ? `
+📁 PROJECT STRUCTURE (${agentState.projectStructure.fileTree.length} files):
+${agentState.projectStructure.fileTree.slice(0, 20).join('\n')}
+${agentState.projectStructure.fileTree.length > 20 ? '... and more files available' : ''}
+
+📦 DEPENDENCIES (${Object.keys(agentState.projectStructure.dependencies).length} packages):
+${Object.entries(agentState.projectStructure.dependencies).slice(0, 10).map(([name, version]) => `- ${name}@${version}`).join('\n')}
+${Object.keys(agentState.projectStructure.dependencies).length > 10 ? '... and more dependencies' : ''}
+
+🔧 CONFIGURATIONS:
+${Object.keys(agentState.projectStructure.configs).join(', ')}
+
+💡 EXISTING COMPONENTS & FILES:
+${Object.keys(agentState.projectStructure.allFiles).filter(f => f.includes('component') || f.includes('page') || f.includes('layout')).slice(0, 10).join('\n')}
+
+IMPORTANT: You have full visibility of the project structure. Use listDirectory tool to explore specific directories, readFiles tool to examine existing files, and ensure your new components integrate properly with the existing codebase.
+` : ''}
 
 Current Agent State:
 - Summary: ${agentState.summary}
-- Files in state: ${Object.keys(agentState.files).length > 0 ? Object.keys(agentState.files).join(', ') : 'None'}
-- Current file contents tracked: ${Object.keys(agentState.files).length} files`;
+- Modified Files: ${Object.keys(agentState.files).join(', ') || 'None'}
+- Total Project Files: ${agentState.projectStructure?.fileTree.length || 0}
+- Task Type: ${isProjectUpdate ? 'Update existing project' : 'Create new project'}
+
+${hasExistingFiles ? `
+Available Modified Files:
+${Object.keys(agentState.files).map(path => `- ${path} (${agentState.files[path].length} chars)`).join('\n')}
+
+When making changes, consider the existing implementation and maintain consistency with the current codebase.
+` : ''}`;
 
       // Log the request for debugging
       const requestBody = {
@@ -346,6 +551,11 @@ Current Agent State:
             name: readFilesTool.name,
             description: readFilesTool.description,
             input_schema: readFilesTool.parameters
+          },
+          {
+            name: listDirectoryTool.name,
+            description: listDirectoryTool.description,
+            input_schema: listDirectoryTool.parameters
           }
         ]
       };
@@ -678,6 +888,74 @@ Current Agent State:
                 tool_use_id: content.id,
                 content: JSON.stringify(readResult)
               });
+
+            } else if (content.name === 'listDirectory') {
+              logger.log("Executing listDirectory tool", {
+                path: content.input.path,
+                recursive: content.input.recursive,
+                includeHidden: content.input.includeHidden
+              });
+
+              // Stream tool execution start
+              if (metadata) {
+                const toolData = {
+                  id: content.id,
+                  type: 'listDirectory',
+                  status: 'running',
+                  path: content.input.path,
+                  recursive: content.input.recursive,
+                  timestamp: new Date().toISOString()
+                };
+                console.log("Streaming listDirectory start:", toolData);
+                const toolStartStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify(toolData));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolStartStream);
+              }
+
+              const listResult = await listDirectoryTool.handler(
+                sandbox,
+                content.input.path,
+                content.input.recursive,
+                content.input.includeHidden
+              );
+              
+              currentToolResults.push({
+                tool: 'listDirectory',
+                result: listResult
+              });
+
+              // Stream tool execution result
+              if (metadata) {
+                const toolResultStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(JSON.stringify({
+                      id: content.id,
+                      type: 'listDirectory',
+                      status: listResult.success ? 'completed' : 'failed',
+                      path: content.input.path,
+                      result: {
+                        success: listResult.success,
+                        fileCount: listResult.files?.length || 0,
+                        recursive: content.input.recursive
+                      },
+                      timestamp: new Date().toISOString()
+                    }));
+                    controller.close();
+                  }
+                });
+                await metadata.stream("tool-execution", toolResultStream);
+              }
+
+              // Add proper tool result format
+              toolResults.push({
+                type: 'tool_result',
+                tool_use_id: content.id,
+                content: JSON.stringify(listResult)
+              });
             }
           }
         }
@@ -815,17 +1093,46 @@ Current Agent State:
 
 export const codeAgentTask = task({
   id: "code-agent",
-  description: "Expert Coding agent",
+  description: "Expert Coding agent with smart update support",
   maxDuration: 600,
-  run: async (payload: { request: string; messageId?: string }, { ctx }) => {
-    logger.log("Starting code agent task with network lifecycle", { payload, ctx });
+  run: async (payload: {
+    request: string;
+    messageId?: string;
+    projectId?: string;
+    existingFiles?: Array<{path: string, content: string}>;
+  }, { ctx }) => {
+    // Detect smart update mode
+    const isSmartUpdate = payload.request.startsWith('[SMART_UPDATE]');
+    const actualRequest = isSmartUpdate
+      ? payload.request.replace('[SMART_UPDATE]', '').trim()
+      : payload.request;
+
+    logger.log("Starting code agent task with smart update detection", {
+      payload: {
+        ...payload,
+        existingFilesCount: payload.existingFiles?.length || 0,
+        isSmartUpdate,
+        actualRequest: actualRequest.substring(0, 100) + '...'
+      },
+      ctx
+    });
 
     // Start streaming to indicate AI is working
     if (metadata) {
       console.log("Starting initial streaming");
+      let contextMessage;
+      
+      if (isSmartUpdate && payload.existingFiles?.length) {
+        contextMessage = `AI is analyzing your request for smart updates to ${payload.existingFiles.length} existing files...`;
+      } else if (payload.existingFiles?.length) {
+        contextMessage = `AI is analyzing your request and reading ${payload.existingFiles.length} existing project files...`;
+      } else {
+        contextMessage = "AI is analyzing your request...";
+      }
+      
       const textStream = new ReadableStream({
         start(controller) {
-          controller.enqueue("AI is analyzing your request...\n");
+          controller.enqueue(contextMessage + "\n");
           controller.close();
         }
       });
@@ -869,6 +1176,27 @@ export const codeAgentTask = task({
       const sandboxUrl = getSandboxUrl(sandbox, 3000);
       logger.log("Sandbox URL generated", { sandboxUrl });
 
+      // Stream project structure scanning
+      if (metadata) {
+        const scanStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue("Scanning project structure and dependencies...\n");
+            controller.close();
+          }
+        });
+        await metadata.stream("ai-response", scanStream);
+      }
+
+      // Scan complete project structure in sandbox
+      logger.log("Starting project structure scan");
+      const projectScan = await scanProjectStructure(sandbox);
+      logger.log("Project structure scan completed", {
+        totalFiles: Object.keys(projectScan.projectFiles).length,
+        dependencies: Object.keys(projectScan.dependencies).length,
+        configs: Object.keys(projectScan.configs).length,
+        fileTree: projectScan.structure.length
+      });
+
       // Router function to determine if we should break the cycle
       const router = (summary: string): boolean => {
         // Break if summary indicates completion or contains specific completion keywords
@@ -886,16 +1214,49 @@ export const codeAgentTask = task({
         return completionKeywords.some(keyword => summaryLower.includes(keyword));
       };
 
-      // Use network function to manage the agent lifecycle
+      // Enhanced initial state with smart update context
+      let taskDescription;
+      if (isSmartUpdate && payload.existingFiles?.length) {
+        taskDescription = `Smart Update Task: ${actualRequest}\nProject Context: Applying targeted changes to existing project with ${payload.existingFiles.length} files\nIMPORTANT: This is a SMART UPDATE - make minimal, targeted changes only!`;
+      } else if (payload.existingFiles?.length) {
+        taskDescription = `Project Update Task: ${actualRequest}\nProject Context: Updating existing project with ${payload.existingFiles.length} files and ${Object.keys(projectScan.projectFiles).length} template files`;
+      } else {
+        taskDescription = `New Project Task: ${actualRequest}\nProject Context: Creating new project with ${Object.keys(projectScan.projectFiles).length} template files`;
+      }
+
+      const initialState: AgentState = {
+        summary: taskDescription,
+        files: payload.existingFiles?.reduce((acc, file) => {
+          acc[file.path] = file.content;
+          return acc;
+        }, {} as {[path: string]: string}) || {},
+        projectStructure: {
+          allFiles: projectScan.projectFiles,
+          dependencies: projectScan.dependencies,
+          configs: projectScan.configs,
+          fileTree: projectScan.structure
+        }
+      };
+
+      logger.log("Initial agent state created", {
+        hasExistingFiles: !!payload.existingFiles?.length,
+        existingFilesCount: payload.existingFiles?.length || 0,
+        initialStateFilesCount: initialState ? Object.keys(initialState.files).length : 0
+      });
+
+      // Enhanced network call with smart update context
+      const maxIterations = isSmartUpdate ? 25 : 50; // Fewer iterations for smart updates
+      
       const networkResult = await network(
-        "code-agent",
+        isSmartUpdate ? "smart-update-agent" : "code-agent",
         [], // agents array (not used in current implementation)
-        50, // maxIteration
+        maxIterations,
         router,
         sandbox,
-        payload.request,
-        undefined, // initialState - could be passed from payload in future
-        metadata // pass metadata for streaming
+        actualRequest, // Use cleaned request
+        initialState, // Pass initial state with existing files
+        metadata, // pass metadata for streaming
+        isSmartUpdate // pass smart update flag
       );
 
       // Stream completion status
@@ -1009,6 +1370,35 @@ export const codeAgentTask = task({
               files: networkResult.files,
               agentState: networkResult.agentState // Include agent state in database save
             });
+            
+            // Save project state to persistent sandbox manager
+            if (payload.projectId && networkResult.files?.length) {
+              try {
+                const projectFiles: ProjectFile[] = networkResult.files.map(f => ({
+                  path: f.path,
+                  content: f.content
+                }));
+                
+                await PersistentSandboxManager.saveProjectState(
+                  payload.projectId,
+                  projectFiles,
+                  networkResult.agentState?.projectStructure?.configs // Save theme config if available
+                );
+                
+                logger.log("Project state saved to persistent storage", {
+                  projectId: payload.projectId,
+                  fileCount: projectFiles.length,
+                  hasThemeConfig: !!networkResult.agentState?.projectStructure?.configs
+                });
+              } catch (stateError) {
+                logger.error("Failed to save project state", {
+                  projectId: payload.projectId,
+                  error: stateError instanceof Error ? stateError.message : 'Unknown error'
+                });
+                // Don't fail the entire task if state saving fails
+              }
+            }
+            
             logger.log("Fragment saved to database successfully", {
               messageId: payload.messageId,
               assistantMessageId: assistantResponse.id,
@@ -1035,7 +1425,11 @@ export const codeAgentTask = task({
 
       return {
         success: !isError,
-        message: isError ? "Code agent task completed with errors" : "Code agent task completed successfully",
+        message: isError
+          ? "Code agent task completed with errors"
+          : isSmartUpdate
+            ? "Smart update completed successfully"
+            : "Code agent task completed successfully",
         sandboxUrl: sandboxUrl,
         title: title,
         files: isError ? [] : networkResult.files,
@@ -1045,6 +1439,8 @@ export const codeAgentTask = task({
         toolResults: networkResult.toolResults,
         iterations: networkResult.iterations,
         originalRequest: payload.request,
+        actualRequest: actualRequest,
+        isSmartUpdate: isSmartUpdate,
         timestamp: new Date().toISOString(),
         isError: isError,
         validationDetails: {
